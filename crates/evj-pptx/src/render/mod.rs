@@ -144,11 +144,10 @@ fn find_ph<'a>(root: Option<N<'a>>, ty: &str, idx: Option<&str>, by_master_type:
         let want = master_type(ty);
         return phs.iter().find(|(_, t, _)| master_type(t) == want).map(|p| p.0);
     }
-    if let Some(i) = idx {
-        if let Some(p) = phs.iter().find(|(_, _, pi)| pi.as_deref() == Some(i)) {
+    if let Some(i) = idx
+        && let Some(p) = phs.iter().find(|(_, _, pi)| pi.as_deref() == Some(i)) {
             return Some(p.0);
         }
-    }
     let want = norm_type(ty);
     phs.iter().find(|(_, t, _)| norm_type(t) == want).or_else(|| if want == "obj" || want == "body" { phs.iter().find(|(_, t, _)| t == "body" || t == "obj") } else { None }).map(|p| p.0)
 }
@@ -417,13 +416,11 @@ impl<'a, 'd> Ctx<'a, 'd> {
         let Some((x0, y0, x1, y1)) = alpha_bbox(&layer) else { return };
         let m = (blur_px * 2.0).ceil() as i32 + 2;
         let (w, h) = (layer.width() as i32, layer.height() as i32);
-        if let Some(r) = sk::IntRect::from_ltrb((x0 - m).max(0), (y0 - m).max(0), (x1 + m).min(w), (y1 + m).min(h)) {
-            if let Some(region) = layer.clone_rect(r) {
-                if let Some(sh) = shadow_layer(&region, s.color, blur_px) {
+        if let Some(r) = sk::IntRect::from_ltrb((x0 - m).max(0), (y0 - m).max(0), (x1 + m).min(w), (y1 + m).min(h))
+            && let Some(region) = layer.clone_rect(r)
+                && let Some(sh) = shadow_layer(&region, s.color, blur_px) {
                     crate::anim::blit::over(pm, &sh, r.x() + dx, r.y() + dy, 1.0, None);
                 }
-            }
-        }
         crate::anim::blit::over(pm, &layer, 0, 0, 1.0, Some((x0, y0, x1, y1)));
     }
 
@@ -433,7 +430,7 @@ impl<'a, 'd> Ctx<'a, 'd> {
         let own = xml::child(n, "spPr").and_then(|p| paint::fill_of(p, &self.colors, &rel));
         let inherited = || chain.iter().rev().find_map(|c| xml::child(*c, "spPr").and_then(|p| paint::fill_of(p, &self.colors, &rel)));
         let styled = || {
-            let (idx, col) = refs.fill.clone()?;
+            let (idx, col) = refs.fill?;
             let ph = self.color(col, None);
             if idx == 0 {
                 return Some(Fill::None);
@@ -449,7 +446,7 @@ impl<'a, 'd> Ctx<'a, 'd> {
 
     fn resolve_line(&self, n: N<'a>, chain: &[N<'a>], refs: &StyleRefs<'a>, part: &str) -> Line {
         let rel = self.rel(part);
-        let mut line = refs.line.clone().and_then(|(idx, col)| {
+        let mut line = refs.line.and_then(|(idx, col)| {
             let ph = self.color(col, None);
             let st = self.theme.line_style(idx)?;
             Some(paint::parse_line(st, None, &self.colors.with_ph(ph), &rel))
@@ -536,7 +533,7 @@ impl<'a, 'd> Ctx<'a, 'd> {
         let g = geom::shape_geometry(geom_src, x.w, x.h);
         let ts = shape_ts(parent, &x, true);
         let effects = sp_pr.and_then(|p| xml::child(p, "effectLst")).or_else(|| {
-            let (idx, col) = refs.effect.clone()?;
+            let (idx, col) = refs.effect?;
             let st = self.theme.effect_style(idx)?;
             let _ = col;
             xml::child(st, "effectLst")
@@ -560,11 +557,10 @@ impl<'a, 'd> Ctx<'a, 'd> {
                     }
                 }
             }
-            if !opts.no_text {
-                if let Some(t) = self.layout_text(n, part, level, &chain, &refs, &x, Some(g.text_rect), parent) {
+            if !opts.no_text
+                && let Some(t) = self.layout_text(n, part, level, &chain, &refs, &x, Some(g.text_rect), parent) {
                     self.draw_text(pm, &t, opts);
                 }
-            }
         };
         match shadow {
             Some(s) if !opts.no_body => self.with_shadow(pm, s, body),
@@ -625,8 +621,8 @@ impl<'a, 'd> Ctx<'a, 'd> {
             return;
         }
         // OLE objects and others: their picture, when one is stored.
-        if let Some(pic) = gd.descendants().find(|d| d.is_element() && d.tag_name().name() == "pic") {
-            if !opts.no_body {
+        if let Some(pic) = gd.descendants().find(|d| d.is_element() && d.tag_name().name() == "pic")
+            && !opts.no_body {
                 // Use the frame's box for the picture.
                 let ts = shape_ts(parent, &x, true);
                 let rel = self.rel(part);
@@ -638,7 +634,6 @@ impl<'a, 'd> Ctx<'a, 'd> {
                     }
                 }
             }
-        }
     }
 
     fn diagram_drawing(&self, gd: N<'a>, part: &str) -> Option<(String, N<'a>)> {
@@ -744,9 +739,9 @@ impl<'a, 'd> Ctx<'a, 'd> {
         }
         // Font reference of the shape style (colour + major/minor font).
         let font_ref: Option<RProps> = refs.font.as_ref().map(|(idx, col)| RProps {
-            latin: Some(if idx == "major" { "+mj-lt" } else { "+mn-lt" }.to_string()).filter(|_| idx != "none"),
-            ea: Some(if idx == "major" { "+mj-ea" } else { "+mn-ea" }.to_string()).filter(|_| idx != "none"),
-            cs: Some(if idx == "major" { "+mj-cs" } else { "+mn-cs" }.to_string()).filter(|_| idx != "none"),
+            latin: (idx != "none").then(|| if idx == "major" { "+mj-lt" } else { "+mn-lt" }.to_string()),
+            ea: (idx != "none").then(|| if idx == "major" { "+mj-ea" } else { "+mn-ea" }.to_string()),
+            cs: (idx != "none").then(|| if idx == "major" { "+mj-cs" } else { "+mn-cs" }.to_string()),
             fill: *col,
             ..Default::default()
         });
@@ -883,11 +878,10 @@ impl<'a, 'd> Ctx<'a, 'd> {
                         st.bold = false;
                         st.italic = false;
                     }
-                    if let Some(BuColor::Color(c)) = &pp.bu_color {
-                        if let Some(col) = color::color_in(*c, &self.colors) {
+                    if let Some(BuColor::Color(c)) = &pp.bu_color
+                        && let Some(col) = color::color_in(*c, &self.colors) {
                             st.paint = paints.fill(Fill::Solid(col));
                         }
-                    }
                     InBullet { text, style: st }
                 });
                 let sp = |s: Option<Spacing>, d: Spacing| s.unwrap_or(d);
@@ -1020,7 +1014,7 @@ fn path_mask(pm: &Pixmap, path: &sk::Path, ts: Transform, clip: Option<&sk::Mask
 /// Tinted, blurred copy of a layer's alpha.
 fn shadow_layer(layer: &Pixmap, color: Rgba, blur_px: f32) -> Option<Pixmap> {
     let (w, h) = (layer.width() as usize, layer.height() as usize);
-    let mut alpha: Vec<f32> = layer.data().chunks_exact(4).map(|p| p[3] as f32 / 255.0).collect();
+    let mut alpha: Vec<f32> = layer.data().as_chunks::<4>().0.iter().map(|p| p[3] as f32 / 255.0).collect();
     if blur_px >= 0.5 {
         let sigma = blur_px / 2.0;
         let r = ((sigma * 3.0f32.sqrt()).round() as usize).clamp(1, 200);
@@ -1230,8 +1224,8 @@ pub fn alpha_bbox(pm: &Pixmap) -> Option<(i32, i32, i32, i32)> {
     let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
     for y in 0..h {
         let row = &d[y * w * 4..(y + 1) * w * 4];
-        let Some(first) = row.chunks_exact(4).position(|p| p[3] != 0) else { continue };
-        let last = row.chunks_exact(4).rposition(|p| p[3] != 0).unwrap_or(first);
+        let Some(first) = row.as_chunks::<4>().0.iter().position(|p| p[3] != 0) else { continue };
+        let last = row.as_chunks::<4>().0.iter().rposition(|p| p[3] != 0).unwrap_or(first);
         x0 = x0.min(first);
         x1 = x1.max(last + 1);
         y0 = y0.min(y);

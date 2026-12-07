@@ -342,9 +342,7 @@ pub fn parse_transition(slide: N) -> Option<Transition> {
     let tr = xml::child(slide, "transition")?;
     let dur = tr.attributes().find(|a| a.name() == "dur").and_then(|a| a.value().parse::<f64>().ok()).map(|v| v / 1000.0).unwrap_or_else(|| speed(xml::attr(tr, "spd"))).clamp(0.0, 60.0);
     let kind_el = xml::kids(tr).into_iter().find(|c| !matches!(xml::name(*c), "sndAc" | "extLst"));
-    let Some(k) = kind_el else {
-        return None;
-    };
+    let k = kind_el?;
     let dir = |d: Option<&str>| match d {
         Some("u") => Dir::Up,
         Some("d") => Dir::Down,
@@ -377,11 +375,10 @@ pub fn parse(slide: N) -> Timeline {
     let mut groups: Vec<N> = Vec::new();
     for want in ["mainSeq", "interactiveSeq"] {
         for s in &seqs {
-            if xml::child(*s, "cTn").and_then(|c| xml::attr(c, "nodeType")) == Some(want) {
-                if let Some(list) = xml::path(*s, &["cTn", "childTnLst"]) {
+            if xml::child(*s, "cTn").and_then(|c| xml::attr(c, "nodeType")) == Some(want)
+                && let Some(list) = xml::path(*s, &["cTn", "childTnLst"]) {
                     groups.extend(xml::children(list, "par"));
                 }
-            }
         }
     }
     for (gi, g) in groups.iter().take(2000).enumerate() {

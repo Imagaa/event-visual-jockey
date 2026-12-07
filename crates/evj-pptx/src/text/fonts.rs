@@ -134,11 +134,10 @@ pub fn symbol_glyph(face: &ttf_parser::Face, c: char) -> Option<ttf_parser::Glyp
             if let Some(g) = s.glyph_index(u).filter(|g| g.0 != 0) {
                 return Some(g);
             }
-            if u < 0x100 {
-                if let Some(g) = s.glyph_index(0xF000 + u).filter(|g| g.0 != 0) {
+            if u < 0x100
+                && let Some(g) = s.glyph_index(0xF000 + u).filter(|g| g.0 != 0) {
                     return Some(g);
                 }
-            }
         }
     }
     None
@@ -291,22 +290,20 @@ impl FontStore {
 
     fn resolve_uncached(&self, name: &str, bold: bool, italic: bool) -> Option<Chosen> {
         let lower = name.to_ascii_lowercase();
-        if let Some(ids) = self.embedded.get(&lower) {
-            if let Some(id) = self.best_embedded(ids, bold, italic) {
+        if let Some(ids) = self.embedded.get(&lower)
+            && let Some(id) = self.best_embedded(ids, bold, italic) {
                 return self.chosen(id, bold, italic);
             }
-        }
         if !name.is_empty() {
             if let Some(id) = self.query(name, bold, italic, None) {
                 return self.chosen(id, bold, italic);
             }
             // "Calibri Light", "Segoe UI Semibold": family + weight word.
             for (word, w) in [(" light", 300u16), (" semilight", 350), (" semibold", 600), (" bold", 700), (" black", 900), (" medium", 500), (" thin", 100)] {
-                if let Some(base) = lower.strip_suffix(word) {
-                    if let Some(id) = self.query(&name[..base.len()], bold, italic, Some(if bold { 700 } else { w })) {
+                if let Some(base) = lower.strip_suffix(word)
+                    && let Some(id) = self.query(&name[..base.len()], bold, italic, Some(if bold { 700 } else { w })) {
                         return self.chosen(id, bold, italic);
                     }
-                }
             }
         }
         let subs: Vec<&str> = SUBSTITUTES.iter().find(|(k, _)| *k == lower).map(|(_, v)| v.to_vec()).unwrap_or_default();
@@ -336,23 +333,21 @@ impl FontStore {
     /// A face that has `c`, preferring `preferred` typefaces (theme East Asian / complex fonts).
     pub fn fallback(&self, c: char, preferred: &[&str], bold: bool, italic: bool) -> Option<Chosen> {
         for p in preferred.iter().filter(|p| !p.is_empty()) {
-            if let Some(ch) = self.resolve(p, bold, italic) {
-                if ch.face.has_char(c) {
+            if let Some(ch) = self.resolve(p, bold, italic)
+                && ch.face.has_char(c) {
                     return Some(ch);
                 }
-            }
         }
         if let Some(hit) = self.fallback.borrow().get(&c) {
             return hit.and_then(|id| self.chosen(id, bold, italic));
         }
         let mut found = None;
         for name in FALLBACKS {
-            if let Some(id) = self.query(name, bold, italic, None).or_else(|| self.query(name, false, false, None)) {
-                if self.load(id).is_some_and(|f| f.has_char(c)) {
+            if let Some(id) = self.query(name, bold, italic, None).or_else(|| self.query(name, false, false, None))
+                && self.load(id).is_some_and(|f| f.has_char(c)) {
                     found = Some(id);
                     break;
                 }
-            }
         }
         if found.is_none() && *self.scanned_all.borrow() < 4 {
             // Last resort: scan every face (bounded: at most a few full scans per import).
@@ -368,11 +363,10 @@ impl FontStore {
 /// Bundled font directories next to the executable / in the source tree.
 pub fn default_font_dirs() -> Vec<PathBuf> {
     let mut v = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent() {
             v.push(dir.join("fonts"));
         }
-    }
     v.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts"));
     v.into_iter().filter(|d| d.is_dir()).collect()
 }

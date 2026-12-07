@@ -96,7 +96,7 @@ impl Picture {
                 }
                 Op::Image { rgba, ts: its, clip } => {
                     let mut data = rgba.as_raw().clone();
-                    for px in data.chunks_exact_mut(4) {
+                    for px in data.as_chunks_mut::<4>().0 {
                         let a = px[3] as u32;
                         for c in &mut px[..3] {
                             *c = ((*c as u32 * a + 127) / 255) as u8;
@@ -299,11 +299,10 @@ impl Gdi {
 
     fn emit(&mut self, path: sk::Path, fill: bool, stroke: bool) {
         let clip = self.dc.clip;
-        if fill {
-            if let Some(c) = self.dc.brush {
+        if fill
+            && let Some(c) = self.dc.brush {
                 self.ops.push(Op::Fill { path: path.clone(), color: c, even_odd: self.dc.even_odd, clip });
             }
-        }
         if stroke && self.dc.pen.0 & 0xF != 5 {
             let width = self.pen_width_dev();
             self.ops.push(Op::Stroke { path, color: self.dc.pen.2, width, dash: self.dash(), clip });
@@ -375,7 +374,7 @@ impl Gdi {
         let s = self.pt(start.0, start.1);
         pb.move_to(s.0, s.1);
         let rest: Vec<_> = it.collect();
-        for c in rest.chunks_exact(3) {
+        for c in rest.as_chunks::<3>().0 {
             let a = self.pt(c[0].0, c[0].1);
             let b = self.pt(c[1].0, c[1].1);
             let e = self.pt(c[2].0, c[2].1);
@@ -420,13 +419,11 @@ impl Gdi {
 
     fn ellipse_path(&self, l: f64, t: f64, r: f64, b: f64) -> PathBuilder {
         let mut pb = PathBuilder::new();
-        if let Some(rect) = sk::Rect::from_ltrb(l.min(r) as f32, t.min(b) as f32, l.max(r) as f32, t.max(b) as f32) {
-            if let Some(p) = PathBuilder::from_oval(rect) {
-                if let Some(p) = p.transform(self.transform()) {
+        if let Some(rect) = sk::Rect::from_ltrb(l.min(r) as f32, t.min(b) as f32, l.max(r) as f32, t.max(b) as f32)
+            && let Some(p) = PathBuilder::from_oval(rect)
+                && let Some(p) = p.transform(self.transform()) {
                     pb.push_path(&p);
                 }
-            }
-        }
         pb
     }
 
@@ -952,11 +949,7 @@ fn wmf_record(g: &mut Gdi, func: u16, rec: &[u8], placeable: bool) {
     match func {
         0x020B => {
             // With a placeable header the bbox defines the mapping; the window still moves the origin.
-            if !placeable {
-                g.dc.win_org = (w(1), w(0));
-            } else {
-                g.dc.win_org = (w(1), w(0));
-            }
+            g.dc.win_org = (w(1), w(0));
         }
         0x020C => {
             g.dc.win_ext = (w(1), w(0));
@@ -1165,7 +1158,7 @@ mod tests {
         assert!(!ink.is_empty(), "text drawn");
         let (top, bottom) = (ink.iter().map(|p| p.1).min().unwrap(), ink.iter().map(|p| p.1).max().unwrap());
         // Baseline at y=60; cap height of 20-unit Arial ≈ 14.
-        assert!(bottom <= 61 && bottom >= 58 && top >= 42 && top <= 50, "glyph rows {top}..{bottom}");
+        assert!((58..=61).contains(&bottom) && (42..=50).contains(&top), "glyph rows {top}..{bottom}");
     }
 
     #[test]

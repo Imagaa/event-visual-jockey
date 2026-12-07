@@ -22,10 +22,10 @@ pub struct AudioDecoder {
 
 /// A slide package (`.evjanim`) sounds like its first embedded video, starting with it.
 fn sound_source(path: &Path) -> (std::path::PathBuf, f64) {
-    if evj_pptx::anim::package::is_package(path) {
-        if let Some((file, start)) = evj_pptx::anim::package::first_video(path) {
-            return (file, start.max(0.0));
-        }
+    if evj_pptx::anim::package::is_package(path)
+        && let Some((file, start)) = evj_pptx::anim::package::first_video(path)
+    {
+        return (file, start.max(0.0));
     }
     (path.to_path_buf(), 0.0)
 }

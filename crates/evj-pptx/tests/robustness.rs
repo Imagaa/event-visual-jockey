@@ -6,7 +6,9 @@ use evj_pptx::import::{Options, import};
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
-fn run(bytes: &[u8], tag: &str, o: &Options) -> (anyhow::Result<evj_core::slides::SlideDeck>, Duration) {
+type Outcome = (anyhow::Result<evj_core::slides::SlideDeck>, Duration);
+
+fn run(bytes: &[u8], tag: &str, o: &Options) -> Outcome {
     let dir = out_dir(tag);
     let input = dir.join("input.pptx");
     std::fs::write(&input, bytes).unwrap();
@@ -16,7 +18,9 @@ fn run(bytes: &[u8], tag: &str, o: &Options) -> (anyhow::Result<evj_core::slides
 }
 
 /// Rebuilds a fixture with some parts replaced (`None` = removed) or added.
-fn rezip(name: &str, edit: &dyn Fn(&str, Vec<u8>) -> Option<Vec<u8>>, extra: &[(&str, Vec<u8>)]) -> Vec<u8> {
+type Edit<'a> = &'a dyn Fn(&str, Vec<u8>) -> Option<Vec<u8>>;
+
+fn rezip(name: &str, edit: Edit, extra: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let mut src = zip::ZipArchive::new(std::fs::File::open(fixture(name)).unwrap()).unwrap();
     let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);

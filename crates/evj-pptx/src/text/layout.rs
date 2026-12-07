@@ -280,14 +280,13 @@ fn char_face(fonts: &FontStore, st: &RunStyle, c: char) -> (char, Option<Chosen>
             }
         }
         // A symbol font that is not installed: map well-known bullets to Unicode.
-        if !ch.face.family.eq_ignore_ascii_case(name) {
-            if let Some(u) = symbol_to_unicode(name, c) {
+        if !ch.face.family.eq_ignore_ascii_case(name)
+            && let Some(u) = symbol_to_unicode(name, c) {
                 if ch.face.has_char(u) {
                     return (u, chosen);
                 }
                 return (u, fonts.fallback(u, &[&st.ea, &st.cs, &st.latin], st.bold, st.italic).or(chosen));
             }
-        }
     }
     let fb = fonts.fallback(c, &[&st.ea, &st.cs, &st.latin], st.bold, st.italic);
     (c, fb.or(chosen))
@@ -592,14 +591,13 @@ pub fn layout(fonts: &FontStore, frame: &Frame, paras: &[InPara]) -> Laid {
                 asc = asc.max(c.ascent + c.rise.max(0.0));
                 desc = desc.max(c.descent - c.rise.min(0.0));
             }
-            if li == 0 {
-                if let Some((bc, _)) = &bullet {
+            if li == 0
+                && let Some((bc, _)) = &bullet {
                     for c in bc {
                         asc = asc.max(c.ascent);
                         desc = desc.max(c.descent);
                     }
                 }
-            }
             if asc == 0.0 && desc == 0.0 {
                 (asc, desc) = if segs.is_empty() && !clusters.is_empty() && from > 0 { (clusters[from - 1].ascent, clusters[from - 1].descent) } else { end_metrics };
             }
@@ -630,7 +628,8 @@ pub fn layout(fonts: &FontStore, frame: &Frame, paras: &[InPara]) -> Laid {
                 x += w;
             }
             let content_w: f64 = widths[..content_end].iter().sum();
-            let avail_right = if frame.wrap { frame.width - p.mar_r } else { frame.width - p.mar_r };
+            // Wrapped or not, lines align within the box.
+            let avail_right = frame.width - p.mar_r;
             let free = avail_right - start_x - content_w;
             let last_line = li + 1 == nlines || ended;
             let (mut offset, mut gap) = (0.0, 0.0);
@@ -698,8 +697,8 @@ pub fn layout(fonts: &FontStore, frame: &Frame, paras: &[InPara]) -> Laid {
                     x += gap;
                 }
             }
-            if li == 0 {
-                if let Some((bc, b)) = &bullet {
+            if li == 0
+                && let Some((bc, b)) = &bullet {
                     let mut bx = bullet_x;
                     for c in bc {
                         for (g, gx) in &c.glyphs {
@@ -714,7 +713,6 @@ pub fn layout(fonts: &FontStore, frame: &Frame, paras: &[InPara]) -> Laid {
                     lo.x0 = lo.x0.min(bullet_x);
                     lo.x1 = lo.x1.max(bx);
                 }
-            }
             if !lo.x0.is_finite() {
                 lo.x0 = start_x + offset;
                 lo.x1 = lo.x0;
@@ -766,12 +764,11 @@ pub fn layout(fonts: &FontStore, frame: &Frame, paras: &[InPara]) -> Laid {
 fn merge_decos(d: &mut Vec<Deco>) {
     let mut out: Vec<Deco> = Vec::with_capacity(d.len());
     for x in d.drain(..) {
-        if let Some(last) = out.last_mut() {
-            if last.paint == x.paint && (last.y - x.y).abs() < 1.0 && (last.x1 - x.x0).abs() < 1.0 && (last.thickness - x.thickness).abs() < 1.0 {
+        if let Some(last) = out.last_mut()
+            && last.paint == x.paint && (last.y - x.y).abs() < 1.0 && (last.x1 - x.x0).abs() < 1.0 && (last.thickness - x.thickness).abs() < 1.0 {
                 last.x1 = x.x1;
                 continue;
             }
-        }
         out.push(x);
     }
     *d = out;

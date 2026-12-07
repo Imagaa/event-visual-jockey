@@ -114,19 +114,19 @@ impl AnimSource {
     }
 
     /// The next frame (BGRA) and its time; None after the end.
-    pub fn next(&mut self) -> Result<Option<(Vec<u8>, f64)>> {
+    pub fn next_frame(&mut self) -> Result<Option<(Vec<u8>, f64)>> {
         let t = self.index as f64 / self.fps;
         if t > self.duration + 0.5 / self.fps {
             return Ok(None);
         }
         self.index += 1;
         let settled = self.player.settled();
-        if !self.video_playing(t) {
-            if let Some((lt, data)) = &self.last {
-                if *lt >= settled && t >= settled {
-                    return Ok(Some((data.clone(), t)));
-                }
-            }
+        if !self.video_playing(t)
+            && let Some((lt, data)) = &self.last
+            && *lt >= settled
+            && t >= settled
+        {
+            return Ok(Some((data.clone(), t)));
         }
         self.pull_videos(t);
         let frames: Vec<Option<AnimFrame>> = self.embedded.iter().map(|e| e.as_ref().and_then(|e| e.frame.as_ref()).map(|(d, w, h)| AnimFrame { width: *w, height: *h, bgra: d })).collect();

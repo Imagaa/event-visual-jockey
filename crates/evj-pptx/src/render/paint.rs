@@ -173,7 +173,7 @@ fn arrow(n: Option<N>) -> Option<Arrow> {
 
 /// Parses `a:ln` over a base line (theme style) — attributes and children override.
 pub fn parse_line(n: N, base: Option<Line>, ctx: &ColorCtx, rel: RelFn) -> Line {
-    let mut l = base.unwrap_or_else(|| Line { width: 9525.0, fill: Fill::None, dash: None, cap: sk::LineCap::Butt, join: sk::LineJoin::Round, head: None, tail: None });
+    let mut l = base.unwrap_or(Line { width: 9525.0, fill: Fill::None, dash: None, cap: sk::LineCap::Butt, join: sk::LineJoin::Round, head: None, tail: None });
     if let Some(w) = xml::f64a(n, "w") {
         l.width = w.clamp(0.0, 20_116_800.0);
     }
@@ -355,6 +355,7 @@ pub fn pattern_tile(prst: &str, fg: Rgba, bg: Rgba, alpha: f32) -> Option<sk::Pi
 }
 
 /// Fills `path` with a pattern fill (the shader borrows the tile, hence a function).
+#[allow(clippy::too_many_arguments)]
 pub fn fill_pattern(pm: &mut sk::Pixmap, path: &sk::Path, prst: &str, fg: Rgba, bg: Rgba, alpha: f32, ts: Transform, px_per_unit: f64, clip: Option<&sk::Mask>) {
     let Some(tile) = pattern_tile(prst, fg, bg, alpha) else { return };
     // 8 px per cell at 96 dpi; in local units that is 76 200 EMU per cell.

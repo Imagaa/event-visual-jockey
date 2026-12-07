@@ -102,13 +102,13 @@ fn parts(f: Flags, r: usize, c: usize, nr: usize, nc: usize) -> Vec<&'static str
     if f.band_col {
         let k = c.saturating_sub(f.first_col as usize);
         if !(f.first_col && c == 0) && !(f.last_col && c + 1 == nc) {
-            v.push(if k % 2 == 0 { "band1V" } else { "band2V" });
+            v.push(if k.is_multiple_of(2) { "band1V" } else { "band2V" });
         }
     }
     if f.band_row {
         let k = r.saturating_sub(f.first_row as usize);
         if !(f.first_row && r == 0) && !(f.last_row && r + 1 == nr) {
-            v.push(if k % 2 == 0 { "band1H" } else { "band2H" });
+            v.push(if k.is_multiple_of(2) { "band1H" } else { "band2H" });
         }
     }
     if f.last_col && c + 1 == nc {
@@ -302,8 +302,8 @@ pub fn draw<'a>(ctx: &Ctx<'a, '_>, pm: &mut Pixmap, tbl: N<'a>, part: &str, ts: 
                     let mut pb = sk::PathBuilder::new();
                     pb.move_to(ax as f32, ay as f32);
                     pb.line_to(bx as f32, by as f32);
-                    if let (Some(path), Some(bbox)) = (pb.finish(), sk::Rect::from_ltrb(x0 as f32, y0 as f32, x1.max(x0 + 1.0) as f32, y1.max(y0 + 1.0) as f32)) {
-                        if let Some((p, mut st)) = paint::stroke_for(&line, bbox, 1.0) {
+                    if let (Some(path), Some(bbox)) = (pb.finish(), sk::Rect::from_ltrb(x0 as f32, y0 as f32, x1.max(x0 + 1.0) as f32, y1.max(y0 + 1.0) as f32))
+                        && let Some((p, mut st)) = paint::stroke_for(&line, bbox, 1.0) {
                             st.line_cap = sk::LineCap::Square;
                             let dev = crate::media::scale_of(ts).0 as f32;
                             if st.width * dev < 1.0 {
@@ -311,7 +311,6 @@ pub fn draw<'a>(ctx: &Ctx<'a, '_>, pm: &mut Pixmap, tbl: N<'a>, part: &str, ts: 
                             }
                             pm.stroke_path(&path, &p, &st, ts, None);
                         }
-                    }
                 }
             }
         }

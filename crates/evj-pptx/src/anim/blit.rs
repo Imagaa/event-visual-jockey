@@ -35,7 +35,7 @@ pub fn over(dst: &mut Pixmap, src: &Pixmap, x: i32, y: i32, opacity: f32, clip: 
         let srow = &s[so..so + n];
         let drow = &mut d[doff..doff + n];
         if a == 255 {
-            for (dp, sp) in drow.chunks_exact_mut(4).zip(srow.chunks_exact(4)) {
+            for (dp, sp) in drow.as_chunks_mut::<4>().0.iter_mut().zip(srow.as_chunks::<4>().0) {
                 let sa = sp[3] as u32;
                 if sa == 255 {
                     dp.copy_from_slice(sp);
@@ -47,7 +47,7 @@ pub fn over(dst: &mut Pixmap, src: &Pixmap, x: i32, y: i32, opacity: f32, clip: 
                 }
             }
         } else {
-            for (dp, sp) in drow.chunks_exact_mut(4).zip(srow.chunks_exact(4)) {
+            for (dp, sp) in drow.as_chunks_mut::<4>().0.iter_mut().zip(srow.as_chunks::<4>().0) {
                 let sa = div255(sp[3] as u32 * a);
                 if sa == 0 && sp[3] == 0 {
                     continue;
@@ -104,7 +104,7 @@ pub fn lerp(dst: &mut Pixmap, src: &Pixmap, opacity: f32) {
 
 /// True when every pixel is fully opaque.
 pub fn is_opaque(p: &Pixmap) -> bool {
-    p.data().chunks_exact(4).all(|px| px[3] == 255)
+    p.data().as_chunks::<4>().0.iter().all(|px| px[3] == 255)
 }
 
 #[cfg(test)]

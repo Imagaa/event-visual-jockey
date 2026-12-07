@@ -13,7 +13,7 @@ pub fn encode(pm: &Pixmap, opaque: bool) -> Result<Vec<u8>> {
         enc.set_compression(png::Compression::Fast);
         let mut w = enc.write_header()?;
         if opaque {
-            let rgb: Vec<u8> = pm.data().chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+            let rgb: Vec<u8> = pm.data().as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
             w.write_image_data(&rgb)?;
         } else {
             w.write_image_data(&crate::media::unpremultiply(pm))?;
@@ -40,12 +40,12 @@ pub fn decode(bytes: &[u8]) -> Result<Pixmap> {
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);
     match info.color_type {
         png::ColorType::Rgba => rgba.extend_from_slice(data),
-        png::ColorType::Rgb => data.chunks_exact(3).for_each(|p| rgba.extend_from_slice(&[p[0], p[1], p[2], 255])),
-        png::ColorType::GrayscaleAlpha => data.chunks_exact(2).for_each(|p| rgba.extend_from_slice(&[p[0], p[0], p[0], p[1]])),
+        png::ColorType::Rgb => data.as_chunks::<3>().0.iter().for_each(|p| rgba.extend_from_slice(&[p[0], p[1], p[2], 255])),
+        png::ColorType::GrayscaleAlpha => data.as_chunks::<2>().0.iter().for_each(|p| rgba.extend_from_slice(&[p[0], p[0], p[0], p[1]])),
         png::ColorType::Grayscale => data.iter().for_each(|&g| rgba.extend_from_slice(&[g, g, g, 255])),
         png::ColorType::Indexed => anyhow::bail!("indexed PNG not expanded"),
     }
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         let a = px[3] as u32;
         if a < 255 {
             for c in &mut px[..3] {

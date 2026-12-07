@@ -99,13 +99,12 @@ fn main() -> anyhow::Result<()> {
             let t1 = Instant::now();
             player.render(tt, &mut frame, &[]);
             times.push(t1.elapsed().as_secs_f64() * 1000.0);
-            if gif_w > 0 && k % gif_every == 0 {
-                if let Some(small) = downscale(&frame, gif_w) {
+            if gif_w > 0 && k % gif_every == 0
+                && let Some(small) = downscale(&frame, gif_w) {
                     // Hold one second at every click boundary so the steps are visible.
                     let at_step = s.steps.iter().skip(1).any(|st| (st - tt).abs() < 0.5 / fps * gif_every as f64);
                     gif_frames.push((small, if at_step { 100 } else { (100.0 * gif_every as f64 / fps).round() as u16 }));
                 }
-            }
         }
         if gif_w > 0 {
             write_gif(&prev.join(format!("slide{:03}.gif", i + 1)), &gif_frames)?;

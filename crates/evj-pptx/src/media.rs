@@ -116,7 +116,7 @@ impl Media {
 
 fn premultiply(img: &image::RgbaImage) -> Option<Pixmap> {
     let mut data = img.as_raw().clone();
-    for px in data.chunks_exact_mut(4) {
+    for px in data.as_chunks_mut::<4>().0 {
         let a = px[3] as u32;
         if a < 255 {
             px[0] = ((px[0] as u32 * a + 127) / 255) as u8;
@@ -213,7 +213,7 @@ fn post_effects(pm: Pixmap, fx: &BlipEffects) -> Option<Pixmap> {
 
 pub fn unpremultiply(pm: &Pixmap) -> Vec<u8> {
     let mut out = pm.data().to_vec();
-    for px in out.chunks_exact_mut(4) {
+    for px in out.as_chunks_mut::<4>().0 {
         let a = px[3] as u32;
         if a > 0 && a < 255 {
             px[0] = ((px[0] as u32 * 255 + a / 2) / a).min(255) as u8;

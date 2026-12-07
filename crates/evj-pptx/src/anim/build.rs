@@ -124,7 +124,8 @@ pub fn build(ctx: &Ctx, tl: &Timeline, videos: &[VideoItem], fps: f64, has_from:
         }
     }
     let mut whole: HashMap<usize, Vec<&Effect>> = HashMap::new();
-    let mut paras: HashMap<usize, Vec<((u32, u32), &Effect)>> = HashMap::new();
+    type ParaEffects<'e> = Vec<((u32, u32), &'e Effect)>;
+    let mut paras: HashMap<usize, ParaEffects> = HashMap::new();
     for e in &tl.effects {
         let Some(&i) = owner.get(&e.target.spid) else { continue };
         match e.target.paras {

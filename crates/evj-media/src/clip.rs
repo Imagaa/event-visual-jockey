@@ -398,7 +398,7 @@ impl Sequential for MfVideo {
 
 impl Sequential for crate::anim::AnimSource {
     fn next(&mut self) -> Result<Option<(FrameData, f64)>> {
-        Ok(crate::anim::AnimSource::next(self)?.map(|(data, pts)| (FrameData::Bgra { data }, pts)))
+        Ok(self.next_frame()?.map(|(data, pts)| (FrameData::Bgra { data }, pts)))
     }
     fn rewind(&mut self) -> Result<()> {
         self.seek(0.0);

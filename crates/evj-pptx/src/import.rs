@@ -120,11 +120,10 @@ pub fn import(input: &Path, out_dir: &Path, opts: &Options) -> Result<SlideDeck>
     let deck = Deck::open(&pkg, &docs)?;
     let mut fonts = FontStore::new(&FontOptions { dirs: opts.font_dirs.clone(), system: opts.system_fonts });
     for ef in &deck.embedded_fonts {
-        if let Ok(b) = pkg.bytes(&ef.part) {
-            if !fonts.add_embedded(&ef.family, b) {
+        if let Ok(b) = pkg.bytes(&ef.part)
+            && !fonts.add_embedded(&ef.family, b) {
                 eprintln!("evj-pptx: embedded font {} ({}) cannot be read; a substitute is used", ef.family, ef.part);
             }
-        }
     }
     let media = Media::default();
     let size = fit(deck.size, opts.width.clamp(16, 8192), opts.height.clamp(16, 8192));

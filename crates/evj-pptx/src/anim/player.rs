@@ -242,14 +242,14 @@ impl Player {
                 let paint = sk::Paint { shader, anti_alias: true, ..Default::default() };
                 out.fill_rect(rect, &paint, place.pre_translate(l.x as f32, l.y as f32), None);
             }
-            if let (Some(v), Some(Some(frame))) = (&l.video, videos.get(i)) {
-                if t >= v.start && frame.width > 0 && frame.height > 0 && frame.bgra.len() >= (frame.width * frame.height * 4) as usize {
+            if let (Some(v), Some(Some(frame))) = (&l.video, videos.get(i))
+                && t >= v.start && frame.width > 0 && frame.height > 0 && frame.bgra.len() >= (frame.width * frame.height * 4) as usize {
                     let buf = &mut self.video_buf[i];
                     if buf.as_ref().is_none_or(|b| b.width() != frame.width || b.height() != frame.height) {
                         *buf = Pixmap::new(frame.width, frame.height);
                     }
                     if let Some(pm) = buf.as_mut() {
-                        for (d, s) in pm.data_mut().chunks_exact_mut(4).zip(frame.bgra.chunks_exact(4)) {
+                        for (d, s) in pm.data_mut().as_chunks_mut::<4>().0.iter_mut().zip(frame.bgra.as_chunks::<4>().0) {
                             d[0] = s[2];
                             d[1] = s[1];
                             d[2] = s[0];
@@ -262,7 +262,6 @@ impl Player {
                         out.draw_pixmap(0, 0, pm.as_ref(), &paint, ts, None);
                     }
                 }
-            }
         }
     }
 
@@ -344,7 +343,7 @@ impl Player {
         self.render(t, frame, videos);
         out.clear();
         out.reserve(frame.data().len());
-        for px in frame.data().chunks_exact(4) {
+        for px in frame.data().as_chunks::<4>().0 {
             out.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
         }
     }

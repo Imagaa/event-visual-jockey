@@ -163,11 +163,10 @@ impl<'a> Deck<'a> {
         let Some(tree) = xml::path(root, &["cSld", "spTree"]) else { return String::new() };
         for sp in tree.descendants().filter(|n| n.is_element() && n.tag_name().name() == "sp") {
             let ph = xml::path(sp, &["nvSpPr", "nvPr", "ph"]);
-            if ph.and_then(|p| xml::attr(p, "type")) == Some("body") {
-                if let Some(body) = xml::child(sp, "txBody") {
+            if ph.and_then(|p| xml::attr(p, "type")) == Some("body")
+                && let Some(body) = xml::child(sp, "txBody") {
                     return paragraphs_text(body);
                 }
-            }
         }
         String::new()
     }

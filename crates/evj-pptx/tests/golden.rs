@@ -20,7 +20,7 @@ fn compare(a: &Pixmap, b: &Pixmap) -> (f64, f64) {
     }
     let mut sum = 0u64;
     let mut bad = 0usize;
-    for (p, q) in a.data().chunks_exact(4).zip(b.data().chunks_exact(4)) {
+    for (p, q) in a.data().as_chunks::<4>().0.iter().zip(b.data().as_chunks::<4>().0) {
         let d = (0..3).map(|k| (p[k] as i32 - q[k] as i32).unsigned_abs()).max().unwrap_or(0);
         sum += (0..3).map(|k| (p[k] as i32 - q[k] as i32).unsigned_abs() as u64).sum::<u64>();
         bad += (d > 48) as usize;
