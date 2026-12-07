@@ -32,7 +32,7 @@ pub struct Options {
 
 impl Options {
     pub fn new(width: u32, height: u32) -> Options {
-        Options { width, height, fps: 30.0, font_dirs: default_font_dirs(), system_fonts: true, include_hidden: false, time_limit: Duration::from_secs(20 * 60), limits: Limits::default(), progress: None }
+        Options { width, height, fps: 60.0, font_dirs: default_font_dirs(), system_fonts: true, include_hidden: false, time_limit: Duration::from_secs(20 * 60), limits: Limits::default(), progress: None }
     }
 }
 

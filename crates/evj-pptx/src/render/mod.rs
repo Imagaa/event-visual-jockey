@@ -400,10 +400,18 @@ impl<'a, 'd> Ctx<'a, 'd> {
         f(&mut layer);
         let blur_px = (s.blur * self.px_per_emu) as f32;
         let (dx, dy) = ((s.dx * self.px_per_emu).round() as i32, (s.dy * self.px_per_emu).round() as i32);
-        if let Some(sh) = shadow_layer(&layer, s.color, blur_px) {
-            pm.draw_pixmap(dx, dy, sh.as_ref(), &sk::PixmapPaint::default(), Transform::identity(), None);
+        // Only the painted region (plus the blur margin) is blurred.
+        let Some((x0, y0, x1, y1)) = alpha_bbox(&layer) else { return };
+        let m = (blur_px * 2.0).ceil() as i32 + 2;
+        let (w, h) = (layer.width() as i32, layer.height() as i32);
+        if let Some(r) = sk::IntRect::from_ltrb((x0 - m).max(0), (y0 - m).max(0), (x1 + m).min(w), (y1 + m).min(h)) {
+            if let Some(region) = layer.clone_rect(r) {
+                if let Some(sh) = shadow_layer(&region, s.color, blur_px) {
+                    crate::anim::blit::over(pm, &sh, r.x() + dx, r.y() + dy, 1.0, None);
+                }
+            }
         }
-        pm.draw_pixmap(0, 0, layer.as_ref(), &sk::PixmapPaint::default(), Transform::identity(), None);
+        crate::anim::blit::over(pm, &layer, 0, 0, 1.0, Some((x0, y0, x1, y1)));
     }
 
     // ------------------------------------------------------------------ shapes
@@ -1200,4 +1208,21 @@ fn move_toward(p: sk::Point, toward: sk::Point, d: f32) -> sk::Point {
     }
     let d = d.min(len * 0.9);
     sk::Point::from_xy(p.x + dx / len * d, p.y + dy / len * d)
+}
+
+/// Bounding box (x0, y0, x1, y1) of pixels with any alpha.
+pub fn alpha_bbox(pm: &Pixmap) -> Option<(i32, i32, i32, i32)> {
+    let (w, h) = (pm.width() as usize, pm.height() as usize);
+    let d = pm.data();
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    for y in 0..h {
+        let row = &d[y * w * 4..(y + 1) * w * 4];
+        let Some(first) = row.chunks_exact(4).position(|p| p[3] != 0) else { continue };
+        let last = row.chunks_exact(4).rposition(|p| p[3] != 0).unwrap_or(first);
+        x0 = x0.min(first);
+        x1 = x1.max(last + 1);
+        y0 = y0.min(y);
+        y1 = y1.max(y + 1);
+    }
+    (x1 > x0 && y1 > y0).then_some((x0 as i32, y0 as i32, x1 as i32, y1 as i32))
 }

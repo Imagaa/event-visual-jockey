@@ -323,7 +323,8 @@ pub fn evaluate(def: &GeomDef, w: f64, h: f64, adjust: &[(String, f64)]) -> Geom
         let mut cur = (0.0f64, 0.0f64);
         let mut start = (0.0f64, 0.0f64);
         let mut open = false;
-        let pt = |env: &Env, x: &Arg, y: &Arg| (env.arg(x) * sx, env.arg(y) * sy);
+        // Built in the path's own coordinate space (arcs are defined there), scaled at the end.
+        let pt = |env: &Env, x: &Arg, y: &Arg| (env.arg(x), env.arg(y));
         for c in &p.cmds {
             match c {
                 Cmd::Move(x, y) => {
@@ -345,7 +346,7 @@ pub fn evaluate(def: &GeomDef, w: f64, h: f64, adjust: &[(String, f64)]) -> Geom
                         pb.move_to(cur.0 as f32, cur.1 as f32);
                         open = true;
                     }
-                    let (rx, ry) = (env.arg(wr) * sx, env.arg(hr) * sy);
+                    let (rx, ry) = (env.arg(wr), env.arg(hr));
                     let st = env.arg(st) / 60000.0 * PI / 180.0;
                     let sw = env.arg(sw) / 60000.0 * PI / 180.0;
                     let t0 = param_angle(rx, ry, st);
@@ -393,7 +394,8 @@ pub fn evaluate(def: &GeomDef, w: f64, h: f64, adjust: &[(String, f64)]) -> Geom
                 }
             }
         }
-        if let Some(path) = pb.finish() {
+        let path = pb.finish().and_then(|p| if sx == 1.0 && sy == 1.0 { Some(p) } else { p.transform(resvg::tiny_skia::Transform::from_scale(sx as f32, sy as f32)) });
+        if let Some(path) = path {
             paths.push(GeomPath { path, fill: p.fill, stroke: p.stroke });
         }
     }

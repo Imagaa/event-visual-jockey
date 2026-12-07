@@ -1,6 +1,7 @@
 //! Plays an animation package: `render(t)` is a pure function of time (instant seek, safe
 //! backwards), compositing the sprites with their opacity / offset / scale / wipe state, the
 //! slide transition, and video frames supplied by the caller.
+use super::blit;
 use super::package::{self, Beh, LayerSpec, Manifest, Track};
 use super::timing::{Attr, Dir, TransKind};
 use anyhow::Result;
@@ -122,6 +123,9 @@ pub struct Player {
     video_buf: Vec<Option<Pixmap>>,
     /// After this time only videos change.
     settled: f64,
+    /// Composite of the leading static layers, and the first layer not in it.
+    base: Option<Pixmap>,
+    first_dynamic: usize,
 }
 
 fn smooth(p: f64) -> f64 {
@@ -151,7 +155,7 @@ impl Player {
             }
         }
         let n = manifest.layers.len();
-        Player { manifest, sprites, from, scratch: None, video_buf: (0..n).map(|_| None).collect(), settled }
+        Player { manifest, sprites, from, scratch: None, video_buf: (0..n).map(|_| None).collect(), settled, base: None, first_dynamic: 0 }
     }
 
     pub fn width(&self) -> u32 {
@@ -171,10 +175,35 @@ impl Player {
         self.manifest.layers.iter().any(|l| l.video.is_some())
     }
 
+    /// Leading layers that never change, composited once.
+    fn ensure_base(&mut self) {
+        if self.base.is_some() || self.sprites.is_empty() {
+            return;
+        }
+        let (w, h) = (self.manifest.width, self.manifest.height);
+        let Some(mut base) = Pixmap::new(w, h) else { return };
+        base.fill(sk::Color::BLACK);
+        let mut n = 0;
+        for (l, sp) in self.manifest.layers.iter().zip(&self.sprites) {
+            if !l.tracks.is_empty() || l.video.is_some() {
+                break;
+            }
+            blit::over(&mut base, sp, l.x, l.y, 1.0, None);
+            n += 1;
+        }
+        self.first_dynamic = n;
+        self.base = Some(base);
+    }
+
     fn draw_layers(&mut self, t: f64, out: &mut Pixmap, videos: &[Option<VideoFrame>]) {
+        self.ensure_base();
         let size = (self.manifest.width as f64, self.manifest.height as f64);
-        out.fill(sk::Color::BLACK);
-        for (i, l) in self.manifest.layers.iter().enumerate() {
+        match &self.base {
+            Some(b) if b.width() == out.width() && b.height() == out.height() => out.data_mut().copy_from_slice(b.data()),
+            _ => out.fill(sk::Color::BLACK),
+        }
+        for i in self.first_dynamic..self.manifest.layers.len() {
+            let l = &self.manifest.layers[i];
             let st = layer_state(l, t, size);
             if !st.visible || st.opacity <= 0.002 {
                 continue;
@@ -182,42 +211,35 @@ impl Player {
             let Some(sprite) = self.sprites.get(i) else { continue };
             let cx = l.anchor[0] + l.anchor[2] / 2.0;
             let cy = l.anchor[1] + l.anchor[3] / 2.0;
-            let moved = st.sx != 1.0 || st.sy != 1.0;
-            let place = Transform::from_translate((cx + st.dx) as f32, (cy + st.dy) as f32).pre_scale(st.sx as f32, st.sy as f32).pre_translate(-cx as f32, -cy as f32);
-            let simple = !moved && st.clip.is_none() && st.dx.fract() == 0.0 && st.dy.fract() == 0.0;
-            if simple {
-                let paint = PixmapPaint { opacity: st.opacity, blend_mode: sk::BlendMode::SourceOver, quality: sk::FilterQuality::Nearest };
-                out.draw_pixmap(l.x + st.dx as i32, l.y + st.dy as i32, sprite.as_ref(), &paint, Transform::identity(), None);
-            } else {
-                // Visible part in sprite pixels (wipes cut the object box).
-                let (sw, sh) = (sprite.width() as f64, sprite.height() as f64);
-                let (mut x0, mut y0, mut x1, mut y1) = (0.0f64, 0.0f64, sw, sh);
-                if let Some((dir, f)) = st.clip {
-                    let f = f.clamp(0.0, 1.0);
+            let scaled = (st.sx - 1.0).abs() > 1e-6 || (st.sy - 1.0).abs() > 1e-6;
+            // Visible part in sprite pixels (wipes cut the object box).
+            let (sw, sh) = (sprite.width() as f64, sprite.height() as f64);
+            let (mut x0, mut y0, mut x1, mut y1) = (0.0f64, 0.0f64, sw, sh);
+            if let Some((dir, f)) = st.clip {
+                let f = f.clamp(0.0, 1.0);
+                if f <= 0.0 {
+                    continue;
+                }
+                if f < 1.0 {
                     let (ax, ay, aw, ah) = (l.anchor[0] - l.x as f64, l.anchor[1] - l.y as f64, l.anchor[2], l.anchor[3]);
                     match dir {
-                        // wipe(up): reveal from the bottom edge upwards.
-                        Dir::Up => y0 = y0.max(ay + ah * (1.0 - f)),
-                        Dir::Down => y1 = y1.min(ay + ah * f),
-                        Dir::Left => x0 = x0.max(ax + aw * (1.0 - f)),
-                        Dir::Right => x1 = x1.min(ax + aw * f),
-                    }
-                    // Outside the object box (shadows, overflow) follows the edge too.
-                    if f <= 0.0 {
-                        continue;
-                    }
-                    if f < 1.0 {
-                        match dir {
-                            Dir::Up => y1 = sh,
-                            Dir::Down => y0 = 0.0,
-                            Dir::Left => x1 = sw,
-                            Dir::Right => x0 = 0.0,
-                        }
+                        // wipe(up): revealed from the bottom edge upwards.
+                        Dir::Up => y0 = ay + ah * (1.0 - f),
+                        Dir::Down => y1 = ay + ah * f,
+                        Dir::Left => x0 = ax + aw * (1.0 - f),
+                        Dir::Right => x1 = ax + aw * f,
                     }
                 }
+            }
+            if !scaled {
+                let (dx, dy) = (st.dx.round() as i32, st.dy.round() as i32);
+                let clip = (x0.floor() as i32, y0.floor() as i32, x1.ceil() as i32, y1.ceil() as i32);
+                blit::over(out, sprite, l.x + dx, l.y + dy, st.opacity, Some(clip));
+            } else {
+                let place = Transform::from_translate((cx + st.dx) as f32, (cy + st.dy) as f32).pre_scale(st.sx as f32, st.sy as f32).pre_translate(-cx as f32, -cy as f32);
                 let Some(rect) = sk::Rect::from_ltrb(x0 as f32, y0 as f32, x1 as f32, y1 as f32) else { continue };
-                let shader = sk::Pattern::new(sprite.as_ref(), sk::SpreadMode::Pad, if moved { sk::FilterQuality::Bilinear } else { sk::FilterQuality::Nearest }, st.opacity, Transform::identity());
-                let paint = sk::Paint { shader, anti_alias: moved, ..Default::default() };
+                let shader = sk::Pattern::new(sprite.as_ref(), sk::SpreadMode::Pad, sk::FilterQuality::Bilinear, st.opacity, Transform::identity());
+                let paint = sk::Paint { shader, anti_alias: true, ..Default::default() };
                 out.fill_rect(rect, &paint, place.pre_translate(l.x as f32, l.y as f32), None);
             }
             if let (Some(v), Some(Some(frame))) = (&l.video, videos.get(i)) {
@@ -234,6 +256,7 @@ impl Player {
                             d[3] = 255;
                         }
                         let [rx, ry, rw, rh] = v.rect;
+                        let place = Transform::from_translate((cx + st.dx) as f32, (cy + st.dy) as f32).pre_scale(st.sx as f32, st.sy as f32).pre_translate(-cx as f32, -cy as f32);
                         let ts = place.pre_translate(rx as f32, ry as f32).pre_scale((rw / frame.width as f64) as f32, (rh / frame.height as f64) as f32);
                         let paint = PixmapPaint { opacity: st.opacity, blend_mode: sk::BlendMode::SourceOver, quality: sk::FilterQuality::Bilinear };
                         out.draw_pixmap(0, 0, pm.as_ref(), &paint, ts, None);
@@ -261,26 +284,25 @@ impl Player {
         };
         self.draw_layers(t, &mut content, videos);
         let p = t / tr.dur;
-        out.fill(sk::Color::BLACK);
-        let id = Transform::identity();
-        let from = self.from.as_ref();
-        let draw = |out: &mut Pixmap, pm: &Pixmap, x: i32, y: i32, opacity: f32| {
-            out.draw_pixmap(x, y, pm.as_ref(), &PixmapPaint { opacity, blend_mode: sk::BlendMode::SourceOver, quality: sk::FilterQuality::Nearest }, id, None);
+        let from = self.from.as_ref().filter(|f| f.width() == w && f.height() == h);
+        let base = |out: &mut Pixmap| match from {
+            Some(f) => out.data_mut().copy_from_slice(f.data()),
+            None => out.fill(sk::Color::BLACK),
         };
         match tr.kind {
+            // Slide frames are opaque: crossfades are plain lerps.
             TransKind::Fade => {
-                if let Some(f) = from {
-                    draw(out, f, 0, 0, 1.0);
-                }
-                draw(out, &content, 0, 0, p as f32);
+                base(out);
+                blit::lerp(out, &content, p as f32);
             }
             TransKind::FadeThroughBlack => {
+                out.fill(sk::Color::BLACK);
                 if p < 0.5 {
                     if let Some(f) = from {
-                        draw(out, f, 0, 0, (1.0 - 2.0 * p) as f32);
+                        blit::lerp(out, f, (1.0 - 2.0 * p) as f32);
                     }
                 } else {
-                    draw(out, &content, 0, 0, (2.0 * p - 1.0) as f32);
+                    blit::lerp(out, &content, (2.0 * p - 1.0) as f32);
                 }
             }
             TransKind::Push => {
@@ -293,29 +315,26 @@ impl Player {
                     Dir::Up => (0.0, -fh),
                     Dir::Down => (0.0, fh),
                 };
+                out.fill(sk::Color::BLACK);
                 if let Some(f) = from {
-                    draw(out, f, (vx * e).round() as i32, (vy * e).round() as i32, 1.0);
+                    blit::over_opaque(out, f, (vx * e).round() as i32, (vy * e).round() as i32, None);
                 }
-                draw(out, &content, (-vx * (1.0 - e)).round() as i32, (-vy * (1.0 - e)).round() as i32, 1.0);
+                blit::over(out, &content, (-vx * (1.0 - e)).round() as i32, (-vy * (1.0 - e)).round() as i32, 1.0, None);
             }
             TransKind::Wipe => {
-                if let Some(f) = from {
-                    draw(out, f, 0, 0, 1.0);
-                }
-                let (fw, fh) = (w as f32, h as f32);
-                let e = smooth(p) as f32;
-                let r = match tr.dir {
-                    Dir::Right => sk::Rect::from_xywh(0.0, 0.0, fw * e, fh),
-                    Dir::Left => sk::Rect::from_xywh(fw * (1.0 - e), 0.0, fw * e, fh),
-                    Dir::Down => sk::Rect::from_xywh(0.0, 0.0, fw, fh * e),
-                    Dir::Up => sk::Rect::from_xywh(0.0, fh * (1.0 - e), fw, fh * e),
+                base(out);
+                let (iw, ih) = (w as i32, h as i32);
+                let e = smooth(p);
+                let (ew, eh) = ((w as f64 * e).round() as i32, (h as f64 * e).round() as i32);
+                let clip = match tr.dir {
+                    Dir::Right => (0, 0, ew, ih),
+                    Dir::Left => (iw - ew, 0, iw, ih),
+                    Dir::Down => (0, 0, iw, eh),
+                    Dir::Up => (0, ih - eh, iw, ih),
                 };
-                if let Some(r) = r {
-                    let shader = sk::Pattern::new(content.as_ref(), sk::SpreadMode::Pad, sk::FilterQuality::Nearest, 1.0, id);
-                    out.fill_rect(r, &sk::Paint { shader, ..Default::default() }, id, None);
-                }
+                blit::over(out, &content, 0, 0, 1.0, Some(clip));
             }
-            TransKind::Cut => draw(out, &content, 0, 0, 1.0),
+            TransKind::Cut => out.data_mut().copy_from_slice(content.data()),
         }
         self.scratch = Some(content);
     }

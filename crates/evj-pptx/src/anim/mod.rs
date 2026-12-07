@@ -1,4 +1,5 @@
 //! Animations: timeline parsing, package building / format, and the player.
+pub mod blit;
 pub mod build;
 pub mod expr;
 pub mod package;
