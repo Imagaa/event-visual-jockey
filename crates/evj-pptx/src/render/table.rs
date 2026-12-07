@@ -267,47 +267,50 @@ pub fn draw<'a>(ctx: &Ctx<'a, '_>, pm: &mut Pixmap, tbl: N<'a>, part: &str, ts: 
                 ctx_fill(ctx, pm, &path, &fill, r, ts);
             }
         }
-        // Borders: style edges overridden by the cell's own lines.
-        for c in &cells {
-            let (x0, y0, x1, y1) = rect_of(c);
-            let edges = [
-                ("lnL", if c.c == 0 { "left" } else { "insideV" }, (x0, y0, x0, y1)),
-                ("lnR", if c.c + c.cs >= nc { "right" } else { "insideV" }, (x1, y0, x1, y1)),
-                ("lnT", if c.r == 0 { "top" } else { "insideH" }, (x0, y0, x1, y0)),
-                ("lnB", if c.r + c.rs >= nr { "bottom" } else { "insideH" }, (x0, y1, x1, y1)),
-            ];
-            for (own_name, style_edge, (ax, ay, bx, by)) in edges {
-                let mut line: Option<Line> = None;
-                for name in parts(flags, c.r, c.c, nr, nc) {
-                    let side = style_edge;
-                    let bdr = part_node(name).and_then(|p| xml::path(p, &["tcStyle", "tcBdr"]));
-                    let side_name = match own_name {
-                        "lnL" => "left",
-                        "lnR" => "right",
-                        "lnT" => "top",
-                        _ => "bottom",
-                    };
-                    // A part's explicit outer side wins for that side, else its inside edge.
-                    let el = bdr.and_then(|b| xml::child(b, side_name).filter(|_| name != "wholeTbl").or_else(|| xml::child(b, side)));
-                    if let Some(ln) = el.and_then(|e| xml::child(e, "ln")) {
-                        line = Some(paint::parse_line(ln, None, &ctx.colors, &rel));
-                    }
-                }
-                if let Some(ln) = xml::child(c.tc, "tcPr").and_then(|p| xml::child(p, own_name)) {
-                    line = Some(paint::parse_line(ln, line, &ctx.colors, &rel));
-                }
-                let Some(line) = line.filter(|l| !l.fill.is_none() && l.width > 0.0) else { continue };
-                let mut pb = sk::PathBuilder::new();
-                pb.move_to(ax as f32, ay as f32);
-                pb.line_to(bx as f32, by as f32);
-                if let (Some(path), Some(bbox)) = (pb.finish(), sk::Rect::from_ltrb(x0 as f32, y0 as f32, x1.max(x0 + 1.0) as f32, y1.max(y0 + 1.0) as f32)) {
-                    if let Some((p, mut st)) = paint::stroke_for(&line, bbox, 1.0) {
-                        st.line_cap = sk::LineCap::Square;
-                        let dev = crate::media::scale_of(ts).0 as f32;
-                        if st.width * dev < 1.0 {
-                            st.width = 1.0 / dev.max(1e-9);
+        // Borders: table-style edges first, then the cells' own lines on top (an explicit
+        // border wins on an edge two cells share).
+        for explicit in [false, true] {
+            for c in &cells {
+                let (x0, y0, x1, y1) = rect_of(c);
+                let edges = [
+                    ("lnL", "left", if c.c == 0 { "left" } else { "insideV" }, (x0, y0, x0, y1)),
+                    ("lnR", "right", if c.c + c.cs >= nc { "right" } else { "insideV" }, (x1, y0, x1, y1)),
+                    ("lnT", "top", if c.r == 0 { "top" } else { "insideH" }, (x0, y0, x1, y0)),
+                    ("lnB", "bottom", if c.r + c.rs >= nr { "bottom" } else { "insideH" }, (x0, y1, x1, y1)),
+                ];
+                for (own_name, side_name, style_edge, (ax, ay, bx, by)) in edges {
+                    let own = xml::child(c.tc, "tcPr").and_then(|p| xml::child(p, own_name));
+                    let line = if explicit {
+                        let Some(ln) = own else { continue };
+                        paint::parse_line(ln, None, &ctx.colors, &rel)
+                    } else {
+                        let mut line: Option<Line> = None;
+                        for name in parts(flags, c.r, c.c, nr, nc) {
+                            let bdr = part_node(name).and_then(|p| xml::path(p, &["tcStyle", "tcBdr"]));
+                            // A part's own outer side wins for that side, else the table edge kind.
+                            let el = bdr.and_then(|b| xml::child(b, side_name).filter(|_| name != "wholeTbl").or_else(|| xml::child(b, style_edge)));
+                            if let Some(ln) = el.and_then(|e| xml::child(e, "ln")) {
+                                line = Some(paint::parse_line(ln, None, &ctx.colors, &rel));
+                            }
                         }
-                        pm.stroke_path(&path, &p, &st, ts, None);
+                        let Some(line) = line else { continue };
+                        line
+                    };
+                    if line.fill.is_none() || line.width <= 0.0 {
+                        continue;
+                    }
+                    let mut pb = sk::PathBuilder::new();
+                    pb.move_to(ax as f32, ay as f32);
+                    pb.line_to(bx as f32, by as f32);
+                    if let (Some(path), Some(bbox)) = (pb.finish(), sk::Rect::from_ltrb(x0 as f32, y0 as f32, x1.max(x0 + 1.0) as f32, y1.max(y0 + 1.0) as f32)) {
+                        if let Some((p, mut st)) = paint::stroke_for(&line, bbox, 1.0) {
+                            st.line_cap = sk::LineCap::Square;
+                            let dev = crate::media::scale_of(ts).0 as f32;
+                            if st.width * dev < 1.0 {
+                                st.width = 1.0 / dev.max(1e-9);
+                            }
+                            pm.stroke_path(&path, &p, &st, ts, None);
+                        }
                     }
                 }
             }

@@ -52,14 +52,15 @@ fn videos(ctx: &Ctx, deck: &Deck, out: &Path, n: usize) -> Vec<build::VideoItem>
             let link = xml::child(nv, "videoFile").and_then(|f| xml::attr_ns(f, "link"));
             let Some(part) = media.or(link).and_then(|id| deck.rel_target(&it.part, id)) else { continue };
             let Some(spid) = crate::render::shape_id(pic) else { continue };
-            let Ok(bytes) = deck.pkg.bytes(&part) else { continue };
             let ext = Path::new(&part).extension().and_then(|e| e.to_str()).unwrap_or("mp4").to_ascii_lowercase();
             let ext = if ext.chars().all(|c| c.is_ascii_alphanumeric()) && ext.len() <= 5 { ext } else { "mp4".into() };
             let file = format!("slide{:03}-media{}.{ext}", n, v.len() + 1);
-            if std::fs::write(out.join(&file), &bytes).is_err() {
+            if let Err(e) = deck.pkg.copy_to(&part, &out.join(&file)) {
+                eprintln!("evj-pptx: video {part} cannot be extracted ({e:#})");
                 continue;
             }
-            let duration = anim::mp4_duration(&bytes).unwrap_or(0.0);
+            // Unknown length (not MP4/MOV): the slide still shows its poster frame.
+            let duration = anim::mp4_duration_file(&out.join(&file)).unwrap_or(0.0);
             v.push(build::VideoItem { spid, part, file, duration });
         }
     }

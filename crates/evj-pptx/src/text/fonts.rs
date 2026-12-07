@@ -100,8 +100,7 @@ impl FaceData {
         if g.is_some() || !self.symbol {
             return g;
         }
-        let u = c as u32;
-        if u < 0x100 { char::from_u32(0xF000 + u).and_then(|c| face.glyph_index(c)).filter(|g| g.0 != 0) } else { None }
+        symbol_glyph(face, c)
     }
 
     pub fn has_char(&self, c: char) -> bool {
@@ -123,6 +122,26 @@ impl FaceData {
         }
         p
     }
+}
+
+/// Glyph from a (3,0) symbol cmap (ttf-parser's lookup only reads Unicode subtables):
+/// the code itself, or U+F000 + code for 8-bit codes as Windows maps them.
+pub fn symbol_glyph(face: &ttf_parser::Face, c: char) -> Option<ttf_parser::GlyphId> {
+    let cmap = face.tables().cmap?;
+    let u = c as u32;
+    for s in cmap.subtables {
+        if s.platform_id == ttf_parser::PlatformId::Windows && s.encoding_id == 0 {
+            if let Some(g) = s.glyph_index(u).filter(|g| g.0 != 0) {
+                return Some(g);
+            }
+            if u < 0x100 {
+                if let Some(g) = s.glyph_index(0xF000 + u).filter(|g| g.0 != 0) {
+                    return Some(g);
+                }
+            }
+        }
+    }
+    None
 }
 
 struct PathSink(resvg::tiny_skia::PathBuilder);

@@ -1146,6 +1146,29 @@ mod tests {
     }
 
     #[test]
+    fn emf_text_is_drawn_at_its_size() {
+        // EXTCREATEFONTINDIRECTW (em height 20), SELECTOBJECT, EXTTEXTOUTW "II" at (10, 60).
+        let mut font = le(&[2, -20, 0, 0, 0, 400]);
+        font.extend_from_slice(&[0; 8]);
+        font.extend("Arial".encode_utf16().flat_map(|u| u.to_le_bytes()));
+        font.resize(4 + 92, 0);
+        let mut text = le(&[0, 0, 0, 0, 1]);
+        text.extend_from_slice(&1.0f32.to_le_bytes());
+        text.extend_from_slice(&1.0f32.to_le_bytes());
+        text.extend(le(&[10, 60, 2, 76, 0, 0, 0, 0, 0, 0]));
+        text.extend("II".encode_utf16().flat_map(|u| u.to_le_bytes()));
+        let body = [rec(82, &font), rec(37, &le(&[2])), rec(22, &le(&[24])), rec(84, &text)].concat();
+        let pic = Picture::parse(&emf(&body)).unwrap();
+        let fonts = crate::text::fonts::FontStore::new(&crate::text::fonts::FontOptions { dirs: crate::text::fonts::default_font_dirs(), system: false });
+        let pm = pic.render_with(100, 100, Some(&crate::text::draw::MetaText { fonts: &fonts })).unwrap();
+        let ink: Vec<(u32, u32)> = (0..100u32).flat_map(|y| (0..100u32).map(move |x| (x, y))).filter(|(x, y)| pm.pixel(*x, *y).unwrap().alpha() > 128).collect();
+        assert!(!ink.is_empty(), "text drawn");
+        let (top, bottom) = (ink.iter().map(|p| p.1).min().unwrap(), ink.iter().map(|p| p.1).max().unwrap());
+        // Baseline at y=60; cap height of 20-unit Arial ≈ 14.
+        assert!(bottom <= 61 && bottom >= 58 && top >= 42 && top <= 50, "glyph rows {top}..{bottom}");
+    }
+
+    #[test]
     fn dib_24bit_bottom_up() {
         let mut d = le(&[40, 2, 2]);
         d.extend_from_slice(&1u16.to_le_bytes());

@@ -15,13 +15,15 @@ pub struct Limits {
     pub max_xml_bytes: u64,
     /// All XML parts together.
     pub max_total_xml: u64,
-    /// One media part (image, font, video), uncompressed.
+    /// One part read into memory (picture, font), uncompressed.
     pub max_media_bytes: u64,
+    /// One part streamed to disk (embedded video).
+    pub max_file_bytes: u64,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { max_entries: 20_000, max_xml_bytes: 64 << 20, max_total_xml: 512 << 20, max_media_bytes: 2 << 30 }
+        Limits { max_entries: 20_000, max_xml_bytes: 64 << 20, max_total_xml: 512 << 20, max_media_bytes: 256 << 20, max_file_bytes: 4 << 30 }
     }
 }
 
@@ -164,6 +166,28 @@ impl Package {
         let lower = name.trim_start_matches('/').to_ascii_lowercase();
         let Some(&i) = self.index.get(&lower) else { bail!("missing part {name}") };
         self.read_index(i, self.limits.max_media_bytes)
+    }
+
+    /// Streams a part into a file (embedded videos), capped at the file limit.
+    pub fn copy_to(&self, name: &str, dest: &Path) -> Result<u64> {
+        let lower = name.trim_start_matches('/').to_ascii_lowercase();
+        let Some(&i) = self.index.get(&lower) else { bail!("missing part {name}") };
+        let cap = self.limits.max_file_bytes;
+        let mut zip = self.zip.borrow_mut();
+        let f = zip.by_index(i)?;
+        if f.size() > cap {
+            bail!("part {name} is too large ({} bytes)", f.size());
+        }
+        let tmp = dest.with_extension("part");
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&tmp).with_context(|| format!("create {}", tmp.display()))?);
+        let n = std::io::copy(&mut f.take(cap + 1), &mut out)?;
+        drop(out);
+        if n > cap {
+            let _ = std::fs::remove_file(&tmp);
+            bail!("part {name} is too large");
+        }
+        std::fs::rename(&tmp, dest)?;
+        Ok(n)
     }
 
     /// Uncompressed size claimed by the zip directory.

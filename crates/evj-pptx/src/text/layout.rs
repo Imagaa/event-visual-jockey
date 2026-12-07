@@ -274,11 +274,9 @@ fn char_face(fonts: &FontStore, st: &RunStyle, c: char) -> (char, Option<Chosen>
             if face.glyph_index(c).is_some_and(|g| g.0 != 0) {
                 return (c, chosen);
             }
-            // Symbol fonts (Wingdings…) keep their glyphs at U+F020–F0FF.
-            if ch.face.symbol && (c as u32) < 0x100 {
-                if let Some(pua) = char::from_u32(0xF000 + c as u32).filter(|p| face.glyph_index(*p).is_some_and(|g| g.0 != 0)) {
-                    return (pua, chosen);
-                }
+            // Symbol fonts (Wingdings…): their own cmap, laid out without shaping.
+            if ch.face.symbol && super::fonts::symbol_glyph(&face, c).is_some() {
+                return (c, chosen);
             }
         }
         // A symbol font that is not installed: map well-known bullets to Unicode.
@@ -343,7 +341,7 @@ fn shape_paragraph(fonts: &FontStore, runs: &[InRun]) -> Vec<Cluster> {
         }
         let st = &runs[first.run].style;
         let sup = if st.baseline != 0.0 { 2.0 / 3.0 } else { 1.0 };
-        let size = (st.size * first.size_k * sup).max(0.1) * EMU_PER_PT;
+        let size = (st.size * first.size_k * sup).max(1e-6) * EMU_PER_PT;
         let rise = st.baseline * st.size * EMU_PER_PT;
         let spacing = st.spacing * EMU_PER_PT;
         let Some(ch) = first.chosen.clone() else {
@@ -362,6 +360,19 @@ fn shape_paragraph(fonts: &FontStore, runs: &[InRun]) -> Vec<Cluster> {
         if special {
             let c = first.c;
             out.push(Cluster { start: i, end: i + 1, advance: 0.0, glyphs: Vec::new(), ascent: asc, descent: desc, run: first.run, is_space: true, is_tab: c == '\t', is_break: c == '\n', rtl: false, ul, st: stk, rise });
+            i = j;
+            continue;
+        }
+        if f.symbol {
+            // Symbol fonts: one glyph per character from the symbol cmap, no shaping.
+            if let Some(face) = f.face() {
+                for (k, c) in chars[i..j].iter().enumerate() {
+                    let gid = super::fonts::symbol_glyph(&face, c.c).or_else(|| face.glyph_index(c.c)).map_or(0, |g| g.0);
+                    let adv = face.glyph_hor_advance(rustybuzz::ttf_parser::GlyphId(gid)).unwrap_or(0) as f64 * (size / f.upem) + spacing;
+                    let g = Glyph { face: f.clone(), gid, x: 0.0, y: 0.0, size, fake_bold: ch.fake_bold, fake_italic: ch.fake_italic, paint: st.paint, outline: st.outline };
+                    out.push(Cluster { start: i + k, end: i + k + 1, advance: adv, glyphs: vec![(g, 0.0)], ascent: asc, descent: desc, run: first.run, is_space: c.c == ' ', is_tab: false, is_break: false, rtl: false, ul, st: stk, rise });
+                }
+            }
             i = j;
             continue;
         }
@@ -478,7 +489,7 @@ pub fn layout(fonts: &FontStore, frame: &Frame, paras: &[InPara]) -> Laid {
         // The end-of-paragraph metrics (empty paragraphs, trailing breaks).
         let end_metrics = {
             let st = &p.end_style;
-            let size = st.size.max(0.1) * EMU_PER_PT;
+            let size = st.size.max(1e-6) * EMU_PER_PT;
             match fonts.resolve(&st.latin, st.bold, st.italic) {
                 Some(c) => (c.face.ascent / c.face.upem * size, c.face.descent / c.face.upem * size),
                 None => (size * 0.9, size * 0.25),

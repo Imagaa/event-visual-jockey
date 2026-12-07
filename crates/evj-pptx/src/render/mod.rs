@@ -191,7 +191,12 @@ pub struct Ctx<'a, 'd> {
     pub px_per_emu: f64,
     pub width: u32,
     pub height: u32,
+    /// Group nesting while drawing (bounded: hostile files nest thousands deep).
+    depth: std::cell::Cell<u32>,
 }
+
+/// Deepest group nesting drawn.
+const MAX_DEPTH: u32 = 48;
 
 /// Laid-out text of an item and its transform to slide EMU.
 pub struct TextLaid {
@@ -220,6 +225,7 @@ impl<'a, 'd> Ctx<'a, 'd> {
             px_per_emu,
             width,
             height,
+            depth: std::cell::Cell::new(0),
         })
     }
 
@@ -347,9 +353,16 @@ impl<'a, 'd> Ctx<'a, 'd> {
 
     #[allow(clippy::too_many_arguments)]
     fn draw_node(&self, pm: &mut Pixmap, n: N<'a>, part: &str, level: Level, parent: Transform, opts: &Opts, group_fill: Option<&Fill>) {
-        if is_hidden(n) {
+        if is_hidden(n) || self.depth.get() >= MAX_DEPTH {
             return;
         }
+        self.depth.set(self.depth.get() + 1);
+        self.draw_node_inner(pm, n, part, level, parent, opts, group_fill);
+        self.depth.set(self.depth.get() - 1);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_node_inner(&self, pm: &mut Pixmap, n: N<'a>, part: &str, level: Level, parent: Transform, opts: &Opts, group_fill: Option<&Fill>) {
         match xml::name(n) {
             "sp" | "cxnSp" => self.draw_shape(pm, n, part, level, parent, opts, group_fill),
             "pic" => self.draw_pic(pm, n, part, level, parent, opts),

@@ -440,7 +440,9 @@ pub fn parse(slide: N) -> Timeline {
         }
         prev_end = prev_end.max(group_end);
     }
-    tl.last = prev_end;
+    // A slide's timeline is at most an hour (hostile repeat counts / delays).
+    tl.last = prev_end.min(3600.0);
+    tl.steps.retain(|s| *s <= 3600.0);
     tl
 }
 

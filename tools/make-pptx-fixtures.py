@@ -444,8 +444,8 @@ def emf_bytes():
     rec(18, struct.pack("<I", 1))  # SETBKMODE transparent
     text = "EMF text".encode("utf-16-le")
     nchars = len(text) // 2
-    off_string = 8 + 4 + 16 + 4 + 4 + 4 + 8 + 4 + 4 + 16 + 4 + 4
-    emrtext = struct.pack("<iiIII", 1000, 1700, nchars, off_string, 0) + rectl(0, 0, 0, 0) + struct.pack("<I", 0)
+    off_string = 8 + 16 + 4 + 4 + 4 + 8 + 4 + 4 + 4 + 16 + 4  # record header … offDx
+    emrtext = struct.pack("<iiIII", 1000, 1400, nchars, off_string, 0) + rectl(0, 0, 0, 0) + struct.pack("<I", 0)
     payload = rectl(0, 0, 0, 0) + struct.pack("<Iff", 1, 1.0, 1.0) + emrtext + text
     rec(84, payload)  # EXTTEXTOUTW
     rec(14, struct.pack("<III", 0, 16, 20))  # EOF
