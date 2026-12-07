@@ -49,7 +49,7 @@ Legenda: ✅ selesai & terbukti · 🟡 selesai, perlu uji manual / laptop RTX �
 | F-OUT-5 | 🟡 | Poll monitor tiap 1 dtk, output dibuka/tutup ulang (checklist D5) |
 | F-PRES-1 | ✅ | `pdf_pages_become_slides` |
 | F-PRES-2 | ✅ | `pptx_slides_notes_and_click_animations`; PPTX acara (36 MB) ter-import dalam ±10–15 dtk |
-| F-PRES-3 | 🟡 | `without_powerpoint_the_fallback_or_a_clear_message` (LibreOffice tidak terpasang di laptop ini: checklist F4) |
+| F-PRES-3 | 🟡 | Tanpa PowerPoint: **mesin PPTX EVJ sendiri** (`evj-pptx`, Rust murni) otomatis — `without_powerpoint_evj_imports_it_itself`, `evj_engine_imports_without_office`, `engine_routes`; LibreOffice tinggal pilihan manual (checklist F4). Cakupan & batasan mesin: bagian *Mesin PPTX EVJ* di bawah. Uji di Windows: checklist F6–F11 |
 | F-PRES-4 | ✅ | `next_walks_click_steps_then_slides`, `prev_goes_back_one_step_or_to_the_end_of_the_previous_slide`, `slides_step_through_images_and_click_animations` |
 | F-PRES-5 | ✅ | Materi checklist (`materi_decks_are_saved_relative_and_relinked`), Present / End menandai ✓ |
 | F-PRES-6 | ✅ | Raw Input: `clicker_keys`; diuji dengan PageDown tersuntik saat EVJ aktif **dan** di belakang terminal (4 → 5), panah diabaikan saat tidak fokus. Clicker fisik: checklist F5 |
@@ -121,3 +121,20 @@ Skenario: `tools/make-bench-show.py` → 4 HAP 1080p (Hap1, HapQ, Hap Alpha, Hap
 Run terakhir (laptop diam 2 menit, tepat setelah build installer): 42,2 fps, p99 47,7 ms, 345 drop / 30 dtk, GPU 20,1 ms/frame, CPU 10 %. **G2 belum tercapai di Vega 8.** A/B bergantian (laptop sedang dipakai): 46–57 fps, GPU 15–18 ms/frame; layer yang juga ditampilkan di output lain kini 2 pass, bukan 3.
 
 Catatan: iGPU Vega 8 berbagi daya 15 W dan memori dengan CPU. Angka turun saat laptop sedang dipakai atau baru selesai compile. G2 di laptop RTX: checklist G2.
+
+## Mesin PPTX EVJ (`crates/evj-pptx`, sejak 2026-12)
+
+Rust murni (tanpa API platform), dibangun & diuji di macOS x86_64, dibangun untuk aarch64, dicek (`cargo check`) untuk Windows. Bukti: `cargo test -p evj-pptx` (unit, impor seluruh fixture, ketangguhan, 44 golden image).
+
+| Bagian | Status | Catatan |
+|---|---|---|
+| Master / layout / tema / placeholder | ✅ | warisan xfrm, bodyPr, lstStyle, fill/line, clrMap, latar slide/layout/master |
+| Bentuk & garis | ✅ | 187 preset OOXML, custom geometry, panah, dash, group, rotasi, flip, bayangan luar |
+| Teks | ✅ | tinggi baris = usWinAscent+usWinDescent, spasi %, spasi sebelum diabaikan di paragraf pertama, bullet/nomor, autofit, vertikal; kalibrasi terhadap PowerPoint memakai `tools/pptx-reference.ps1` (belum dijalankan: perlu laptop ber-PowerPoint) |
+| Tabel | ✅ | merge, border, isi sel, Medium Style 2 bawaan + tableStyles.xml |
+| Gambar | ✅ | PNG/JPEG/GIF/BMP/TIFF, SVG, EMF/WMF (subset GDI, EMF+ dual), crop, transparansi |
+| Video tertanam | 🟡 | diekstrak & diputar di posisinya (Media Foundation, software); belum diuji di Windows |
+| Animasi & transisi | 🟡 | Appear/Fade/Fly In/Wipe/Zoom/Float In (masuk & keluar), per paragraf, Fade/Push/Wipe; lain → fade. `render_frame` ±2–4 ms @1080p (Mac Intel i5, 1 core); pemutaran di EVJ Windows belum diuji |
+| Font | ✅ | tertanam (EOT, termasuk XOR), sistem, Carlito/Caladea/Liberation dibundel (OFL) |
+| Tidak dikerjakan | — | chart, WordArt/3D, persamaan, motion path, emphasis, audio tertanam, format .ppt lama |
+

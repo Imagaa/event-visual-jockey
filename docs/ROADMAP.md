@@ -51,3 +51,16 @@ Bukan fitur baru, tetapi perlu dijalankan sebelum show sungguhan (detail di [TES
 - [ ] G1 soak 4 jam, G2 bench di laptop RTX.
 - [ ] B21–B33 (timeline, audio tempel, chain, scene, presentasi, urutan layer, hapus, durasi gambar, Chroma Key).
 - [ ] D8–D11 (panel modular), E6–E9 (audio Preview dengan dua perangkat / soundcard 4 channel), F4 (LibreOffice), F5 (clicker fisik).
+- [ ] F6–F11 (mesin PPTX EVJ di Windows: impor, animasi, video tertanam, pengaturan, pengukuran kemiripan dengan PowerPoint).
+
+## 5. Mesin PPTX EVJ — lanjutan
+
+Sudah ada: `crates/evj-pptx` (impor tanpa Office/LibreOffice, animasi bergerak, pilihan mesin di File → PPTX engine). Berikutnya:
+
+- [ ] **Ukur kemiripan dengan PowerPoint** di laptop Windows: `tools\pptx-reference.ps1` pada 5–10 PPTX acara nyata, lalu kalibrasi tata letak teks (tinggi baris, spasi paragraf, autofit) dari `report.md`.
+- [ ] Bullet gambar (`buBlip`), kolom teks (`numCol`), teks dua arah (bidi) penuh, gradien `path="rect|shape"` persis, garis ganda (`cmpd`), glow / soft edge / refleksi.
+- [ ] EMF+ murni (tanpa cadangan EMF), font MTX (EOT terkompresi).
+- [ ] Animasi emphasis dan motion path; efek masuk lain (Split, Shape, Wheel…) bergerak sungguhan, bukan fade.
+- [ ] Audio tertanam (sekarang diabaikan).
+- [ ] Versi Mac EVJ (wgpu) memakai `evj-pptx` apa adanya: adaptor `.evjanim` → tekstur (seperti `evj-media::anim`).
+

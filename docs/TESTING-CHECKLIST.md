@@ -90,7 +90,13 @@ Siapkan folder media acara (mis. `Materi Event Juwangi`), minimal 1 PPTX, 1 PDF,
 - [ ] F1 Tarik PPTX ke slot (dengan PowerPoint terpasang) → slot "Importing…" lalu jadi presentasi; tidak ada jendela PowerPoint yang terlihat.
 - [ ] F2 Double-click slot presentasi → slide 1 tampil; Next/Prev; slide dengan animasi: tiap klik memutar animasi berikutnya; video di dalam slide ikut main.
 - [ ] F3 Import PDF → semua halaman tampil tajam di 1920×1080.
-- [ ] F4 (Opsional, laptop tanpa Office tapi dengan LibreOffice) Import PPTX → slide statis tampil. Tanpa keduanya → pesan jelas, bukan crash.
+- [ ] F4 (Opsional, laptop tanpa Office tapi dengan LibreOffice) **File → PPTX engine → LibreOffice**, import PPTX → slide statis tampil. Tanpa PowerPoint, pilihan **PowerPoint** jatuh ke mesin EVJ (bukan LibreOffice).
+- [ ] F6 Mesin EVJ: **File → PPTX engine → EVJ built-in engine**, tarik PPTX acara ke slot → "Importing…" selesai dalam hitungan detik; slide tampil tajam di 1080p; teks, bullet, tabel, gambar, logo (SVG/EMF) di tempat yang sama dengan di PowerPoint; font tanpa kotak kosong.
+- [ ] F7 Mesin EVJ — animasi: slide dengan Appear / Fade / Fly In / Wipe / Zoom / Float In dan build per paragraf: setiap klik clicker menjalankan langkah berikutnya, gerakan halus (tidak patah-patah di laptop iGPU), mundur (PageUp) menampilkan langkah sebelumnya utuh. Transisi Fade / Push / Wipe berjalan dari slide sebelumnya.
+- [ ] F8 Mesin EVJ — video di dalam slide: video berputar di posisinya dengan suara (slide tanpa klik), lalu berhenti di frame terakhir; Next pindah slide.
+- [ ] F9 Pengaturan mesin tersimpan: tutup dan buka EVJ → **File → PPTX engine** masih sama. Di laptop dengan PowerPoint, bawaan tetap PowerPoint (perilaku lama tidak berubah).
+- [ ] F10 (Laptop Windows + PowerPoint, untuk mengukur kemiripan) `powershell -ExecutionPolicy Bypass -File tools\pptx-reference.ps1 -Pptx <file.pptx> -Out <folder>` → buka `<folder>\compare\report.md` dan gambar `slideNNN-diff.png`; catat slide yang SSIM-nya < 0,95.
+- [ ] F11 File PPTX rusak / setengah terunduh dengan mesin EVJ → "Import failed" dengan pesan jelas, EVJ tetap jalan.
 - [ ] F5 **Clicker** (Logitech R400/Spotlight atau sejenis): Next/Prev berfungsi saat EVJ aktif **dan** saat jendela lain (mis. browser) di depan.
 - [ ] F6 Mengetik panah/huruf di aplikasi lain tidak mengganti slide (hanya PageUp/PageDown yang global).
 - [ ] F7 Tombol "black/B" clicker atau Hide → slide tersembunyi, layer bawah tetap tampil; Next memunculkan lagi.

@@ -109,7 +109,14 @@ Klik nama layer untuk mengatur blend mode (10 mode), transisi default, dan efek 
 
 ## 7. Presentasi (PPTX / PDF di grid)
 
-1. Tarik file **.pptx / .ppt / .pdf** ke slot (atau **File → Import presentation…**). Slot menampilkan **Importing…** selama PowerPoint berjalan tersembunyi dan mengekspor slide, animasi per klik, video di dalam slide, serta catatan pembicara. Proses ini hanya sekali; saat show tidak ada aplikasi lain yang dibuka. Tanpa PowerPoint, EVJ memakai LibreOffice bila terpasang (slide statis). PDF selalu bisa. Gagal → slot merah, klik kanan → **Retry import**.
+1. Tarik file **.pptx / .ppt / .pdf** ke slot (atau **File → Import presentation…**). Slot menampilkan **Importing…** selama EVJ mengubah slide, animasi per klik, video di dalam slide, serta catatan pembicara menjadi media EVJ. Proses ini hanya sekali; saat show tidak ada aplikasi lain yang dibuka. PDF selalu bisa. Gagal → slot merah, klik kanan → **Retry import**.
+   - **Mesin PPTX** (per laptop, **File → PPTX engine**):
+     - **PowerPoint** (bawaan): bila Microsoft PowerPoint terpasang, PowerPoint berjalan tersembunyi dan merekam animasi sebagai video (paling persis). **Tanpa PowerPoint, EVJ otomatis memakai mesinnya sendiri.**
+     - **EVJ built-in engine**: mesin EVJ sendiri, tanpa Office dan tanpa LibreOffice. Cepat (± 0,1–0,3 detik per slide). Mendukung master/layout/tema, bentuk dan garis, gradien, gambar (termasuk SVG, EMF/WMF), tabel, SmartArt, font tertanam, catatan, video di dalam slide, transisi Fade / Push / Wipe, serta animasi masuk/keluar Appear, Fade, Fly In, Wipe, Zoom, Float In (juga per paragraf). Efek lain diganti fade; chart, WordArt 3D, persamaan, motion path dan emphasis tidak digambar/dijalankan. Video yang di PowerPoint diatur "When Clicked On" diputar langsung saat slide tampil.
+     - **LibreOffice** (bila terpasang): slide statis lewat PDF.
+     - File lama **.ppt / .odp** butuh PowerPoint atau LibreOffice; simpan ulang sebagai .pptx agar bisa dibaca mesin EVJ.
+   - Font: mesin EVJ memakai font yang tertanam di PPTX, lalu font Windows, lalu font pengganti yang ikut terpasang bersama EVJ (Carlito untuk Calibri, Caladea untuk Cambria, Liberation untuk Arial / Times New Roman / Courier New — ukurannya sama sehingga baris teks pecah di tempat yang sama). Pilihan mesin berlaku untuk import berikutnya; deck yang sudah di-import tidak berubah.
+   - Slide tersembunyi (hidden) tidak ikut di-import oleh mesin EVJ.
 2. Presentasi diperlakukan seperti clip lain: 1 klik = Preview (slide pertama), double-click / TAKE = tayang. Layer paling atas yang sedang menayangkan presentasi menerima clicker dan pointer.
 3. Kendali ada di panel **Timeline** saat slot presentasi dipilih dan tayang:
    - **Next ▶ / ◀ Prev**, atau clicker / keyboard: PageDown/PageUp (juga saat EVJ tidak aktif), serta panah/Space/Backspace saat jendela EVJ aktif.

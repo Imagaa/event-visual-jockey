@@ -67,7 +67,7 @@ At a real event the operator juggles a VJ tool for the LED screen, PowerPoint fo
 - Monitors unplugged during the show are reopened automatically when they come back.
 
 ### Presentations
-- PPTX (through a hidden PowerPoint, or LibreOffice) and PDF import into a grid slot.
+- PPTX and PDF import into a grid slot. PPTX goes through a hidden PowerPoint when it is installed, otherwise through EVJ's own engine (pure Rust: no Office, no LibreOffice; animations, transitions, embedded video, bundled metric-compatible fonts). The engine is chosen per laptop under *File → PPTX engine*.
 - Per-click animations and embedded videos keep working; speaker notes are imported.
 - Presenter clicker support (works even when another app is in front), laser dot / spotlight pointer, **Presenter view** window with current / next slide, notes, timer and clock.
 
@@ -117,7 +117,7 @@ All of them can be changed in **Shortcuts** (F1).
 ## System requirements
 
 - Windows 10 or 11, 64-bit, a Direct3D 11 GPU (integrated graphics is fine; HAP clips are recommended on iGPUs).
-- Optional: Microsoft PowerPoint (best PPTX import with animations) or LibreOffice (static slides). PDF needs nothing extra.
+- Optional: Microsoft PowerPoint (PPTX import through PowerPoint itself). Without it EVJ imports PPTX with its own engine; LibreOffice can still be chosen for static slides. PDF needs nothing extra.
 
 ## Built with
 
@@ -128,7 +128,7 @@ All of them can be changed in **Shortcuts** (F1).
 | UI | egui + egui_dock, winit |
 | Video | HAP (own decoder), Media Foundation (hardware H.264 / HEVC), FFmpeg (LGPL, fallback + Convert to HAP) |
 | Audio | WASAPI through cpal, lock-free mixer (rtrb) |
-| Presentations | Windows.Data.Pdf, PowerPoint automation / LibreOffice in a separate importer process |
+| Presentations | Windows.Data.Pdf; PowerPoint automation, EVJ's PPTX engine (zip, roxmltree, tiny-skia, rustybuzz, resvg) or LibreOffice in a separate importer process |
 | Installer | Inno Setup |
 | App UI language | English (the user guide is in Bahasa Indonesia) |
 
@@ -142,13 +142,16 @@ cargo test                     # GPU tests run on WARP (software Direct3D 11)
 
 The FFmpeg fallback decoder (`--features evj-app/ffmpeg`) needs LLVM and the FFmpeg LGPL shared build: `tools\setup-ffmpeg-dev.ps1`.
 
+`evj-pptx` builds and tests on any OS (`cargo test -p evj-pptx`); `cargo run --release -p evj-pptx --example render -- deck.pptx out\` writes the imported deck plus preview GIFs and timings, and `tools\pptx-reference.ps1` compares it with PowerPoint's own export. Test decks: `tools/make-pptx-fixtures.py`.
+
 | Crate | Role |
 |---|---|
 | `evj-core` | Show model, file I/O, keymap, tempo / LFO, effects metadata, transitions, outputs, slide decks, chains |
 | `evj-media` | MOV parser + HAP decoder, Media Foundation video / audio, images, FFmpeg fallback, Convert to HAP |
 | `evj-render` | D3D11 device, textures, compositor (10 blend modes), effect runner, swap chains |
 | `evj-audio` | Real-time mixer, WASAPI outputs (device + channel routes) |
-| `evj-present` | PDF and PPTX import (`evj-import.exe`) |
+| `evj-pptx` | EVJ's PPTX engine (pure Rust, cross-platform): slide rendering, text layout, animation packages (`.evjanim`) and their player |
+| `evj-present` | PDF and PPTX import (`evj-import.exe`), PPTX engine choice |
 | `evj-engine` | Render thread: layers, queued clips, seek, transitions, effects, outputs, presentations, Program / Preview audio |
 | `evj-app` | `evj.exe`: dockable operator UI, output windows, presenter view, clicker, `--bench`, `--soak` |
 

@@ -54,7 +54,7 @@ fn pptx_slides_notes_and_click_animations() {
 }
 
 #[test]
-fn without_powerpoint_the_fallback_or_a_clear_message() {
+fn without_powerpoint_evj_imports_it_itself() {
     let dir = std::env::temp_dir().join(format!("evj-pptx-fb-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -64,15 +64,37 @@ fn without_powerpoint_the_fallback_or_a_clear_message() {
     } else {
         return;
     }
+    // The default choice without PowerPoint is EVJ's own engine (not LibreOffice, not an error).
     let st = std::process::Command::new(env!("CARGO_BIN_EXE_evj-import"))
         .env("EVJ_NO_POWERPOINT", "1")
         .args(["pptx", pptx.to_str().unwrap(), dir.join("deck").to_str().unwrap(), "960", "540"])
         .output()
         .unwrap();
     let msg = String::from_utf8_lossy(&st.stdout);
-    if evj_present::pptx::libreoffice().is_some() {
-        assert!(st.status.success(), "{msg}");
-    } else {
-        assert!(!st.status.success() && msg.contains("LibreOffice") && msg.contains("PDF"), "{msg}");
-    }
+    assert!(st.status.success(), "{msg}");
+    let d = SlideDeck::load(&dir.join("deck").join(MANIFEST)).unwrap();
+    assert_eq!(d.slides.len(), 2);
+    assert_eq!(d.slides[0].notes.trim(), "Speaker notes here");
+    assert_eq!(d.slides[1].steps.len(), 3, "two click fades: {:?}", d.slides[1].steps);
+    assert!(d.slides[1].video.as_ref().is_some_and(|v| v.extension().is_some_and(|e| e == "evjanim")));
+}
+
+/// EVJ's engine needs no Office at all: runs on any Windows machine (CI included).
+#[test]
+fn evj_engine_imports_without_office() {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../evj-pptx/tests/fixtures/anim.pptx");
+    let out = std::env::temp_dir().join(format!("evj-pptx-evj-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out);
+    let st = std::process::Command::new(env!("CARGO_BIN_EXE_evj-import"))
+        .args(["pptx", fixture.to_str().unwrap(), out.to_str().unwrap(), "960", "540", "evj"])
+        .output()
+        .unwrap();
+    assert!(st.status.success(), "{}", String::from_utf8_lossy(&st.stdout));
+    let d = SlideDeck::load(&out.join(MANIFEST)).unwrap();
+    assert_eq!(d.slides.len(), 6);
+    assert_eq!(d.slides[1].steps, vec![0.0, 1.0, 1.5, 2.0]);
+    assert!(d.slides.iter().all(|s| s.image.exists() && s.video.as_ref().is_some_and(|v| v.exists())));
+    // An unknown engine name is a clear error.
+    let st = std::process::Command::new(env!("CARGO_BIN_EXE_evj-import")).args(["pptx", fixture.to_str().unwrap(), out.to_str().unwrap(), "960", "540", "keynote"]).output().unwrap();
+    assert!(!st.status.success() && String::from_utf8_lossy(&st.stdout).contains("unknown PPTX engine"));
 }
