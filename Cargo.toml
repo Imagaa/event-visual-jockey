@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/evj-core", "crates/evj-media", "crates/evj-render", "crates/evj-audio", "crates/evj-present", "crates/evj-engine", "crates/evj-app"]
+members = ["crates/evj-core", "crates/evj-pptx", "crates/evj-media", "crates/evj-render", "crates/evj-audio", "crates/evj-present", "crates/evj-engine", "crates/evj-app"]
 
 [workspace.package]
 edition = "2024"
