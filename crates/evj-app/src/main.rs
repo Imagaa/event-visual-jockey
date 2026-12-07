@@ -551,11 +551,14 @@ impl App {
         for f in files {
             let c = &self.state.project.composition;
             let r = match present::deck_dir(self.state.project_path.as_deref(), &f) {
-                Some(out) => self.imports.start(f.clone(), out, c.width, c.height),
+                Some(out) => self.imports.start(f.clone(), out, c.width, c.height, self.state.pptx_engine),
                 None => Err("no folder for the imported slides".into()),
             };
             match r {
-                Ok(()) => self.state.status = format!("Importing {} — slides, animations and notes (PowerPoint runs hidden)…", f.display()),
+                Ok(()) if evj_core::slides::is_presentation(&f) && !f.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) => {
+                    self.state.status = format!("Importing {} — {}…", f.display(), present::importing_note(self.state.pptx_engine))
+                }
+                Ok(()) => self.state.status = format!("Importing {}…", f.display()),
                 Err(e) => present::imported(&mut self.state, &f, Err(e)),
             }
         }
@@ -800,6 +803,12 @@ impl App {
                 audioset::save(&f, &self.state.audio);
             }
         }
+        if std::mem::take(&mut self.state.pptx_engine_dirty) {
+            if let Some(f) = shortcuts::settings_file() {
+                present::save_engine(&f, self.state.pptx_engine);
+            }
+            self.state.status = format!("PPTX engine: {}", self.state.pptx_engine.label());
+        }
         if let Some(src) = act.retry_import.take() {
             self.start_imports(vec![src]);
         }
@@ -871,6 +880,7 @@ impl App {
         // The dock layout and the sound outputs of this laptop.
         self.state.layout = shortcuts::settings_file().map(|f| dock::load(&f)).unwrap_or_else(dock::preset_live);
         self.state.audio = shortcuts::settings_file().map(|f| audioset::load(&f)).unwrap_or_default();
+        self.state.pptx_engine = shortcuts::settings_file().map(|f| present::load_engine(&f)).unwrap_or_default();
         for c in audioset::commands(&self.state.audio) {
             self.engine.send(c);
         }

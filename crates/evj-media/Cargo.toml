@@ -9,6 +9,8 @@ ffmpeg = ["dep:ffmpeg-next"]
 [dependencies]
 anyhow.workspace = true
 snap.workspace = true
+evj-core = { path = "../evj-core" }
+evj-pptx = { path = "../evj-pptx" }
 ffmpeg-next = { version = "9", optional = true }
 windows = { workspace = true, features = [
   "Win32_Foundation", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common",

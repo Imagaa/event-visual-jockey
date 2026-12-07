@@ -33,6 +33,8 @@ pub enum DecoderKind {
     Ffmpeg,
     /// Sound only (MP3, WAV, ...): nothing to show.
     Audio,
+    /// An EVJ slide animation package (`.evjanim`, rendered on the CPU).
+    Slides,
 }
 
 #[derive(Debug, Clone)]
@@ -112,10 +114,26 @@ enum Source {
     Mf(MfVideo),
     #[cfg(feature = "ffmpeg")]
     Ff(crate::ff::FfVideo),
+    Anim(Box<crate::anim::AnimSource>),
     AudioOnly,
 }
 
 fn open_source(path: &Path, device: Option<&ID3D11Device>) -> Result<(Source, ClipInfo)> {
+    if crate::anim::is_anim(path) {
+        let a = crate::anim::AnimSource::open(path)?;
+        let info = ClipInfo {
+            kind: DecoderKind::Slides,
+            width: a.width,
+            height: a.height,
+            fps: a.fps,
+            frame_count: None,
+            bt709: false,
+            duration: a.duration,
+            random_access: false,
+            has_audio: false,
+        };
+        return Ok((Source::Anim(Box::new(a)), info));
+    }
     if is_image(path) {
         let (w, h, px) = load_image(path, MAX_IMAGE_SIDE)?;
         let info = ClipInfo {
@@ -310,6 +328,13 @@ fn decode_loop(path: &Path, device: Option<&ID3D11Device>, ctx: &Ctx) -> Result<
         }
         #[cfg(feature = "ffmpeg")]
         Source::Ff(mut v) => sequential_loop(&mut v, &info, ctx),
+        Source::Anim(mut a) => {
+            let start = ctx.start.secs(info.duration);
+            if start > 0.0 {
+                a.seek(start);
+            }
+            sequential_loop(&mut *a, &info, ctx)
+        }
     }
 }
 
@@ -368,6 +393,16 @@ impl Sequential for MfVideo {
     }
     fn rewind(&mut self) -> Result<()> {
         MfVideo::rewind(self)
+    }
+}
+
+impl Sequential for crate::anim::AnimSource {
+    fn next(&mut self) -> Result<Option<(FrameData, f64)>> {
+        Ok(crate::anim::AnimSource::next(self)?.map(|(data, pts)| (FrameData::Bgra { data }, pts)))
+    }
+    fn rewind(&mut self) -> Result<()> {
+        self.seek(0.0);
+        Ok(())
     }
 }
 

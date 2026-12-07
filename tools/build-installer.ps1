@@ -1,5 +1,6 @@
 # Builds dist\EVJ-Setup-<version>.exe: release build with the FFmpeg fallback decoder, the PPTX/PDF
-# importer, ffmpeg.exe (Convert to HAP) and the FFmpeg LGPL DLLs.
+# importer, ffmpeg.exe (Convert to HAP), the FFmpeg LGPL DLLs, and the fonts of EVJ's own PPTX
+# engine (Carlito, Caladea, Liberation: SIL Open Font License) in fonts\ next to evj-import.exe.
 # Usage: powershell -ExecutionPolicy Bypass -File tools\build-installer.ps1
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -21,10 +22,14 @@ try {
 
     $stage = 'target\installer\stage'
     if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-    New-Item -ItemType Directory -Force "$stage\licenses", "$stage\docs", "$stage\effects" | Out-Null
+    New-Item -ItemType Directory -Force "$stage\licenses", "$stage\docs", "$stage\effects", "$stage\fonts" | Out-Null
     Copy-Item "$build\release\evj.exe", "$build\release\evj-import.exe" $stage
     Copy-Item "$ff\bin\*.dll", "$ff\bin\ffmpeg.exe" $stage
     Copy-Item "$ff\LICENSE.txt" "$stage\licenses\FFmpeg-LGPL.txt"
+    # PPTX engine fonts (metric-compatible with Calibri, Cambria, Arial, Times New Roman, Courier New).
+    Copy-Item assets\fonts\*.ttf "$stage\fonts"
+    Copy-Item assets\fonts\*-OFL.txt "$stage\fonts"
+    Copy-Item assets\fonts\*-OFL.txt "$stage\licenses"
     Copy-Item docs\USER-GUIDE.md, docs\TESTING-CHECKLIST.md "$stage\docs"
     Copy-Item effects\README.md "$stage\effects\README.md" -ErrorAction SilentlyContinue
 

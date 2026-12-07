@@ -31,6 +31,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"
 Name: "assoc"; Description: "Open .vjproj show files with EVJ"
 
 [Files]
+; The stage holds evj.exe, evj-import.exe, FFmpeg, docs, licenses\ and fonts\ (PPTX engine fonts, OFL).
 Source: "..\target\installer\stage\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Dirs]

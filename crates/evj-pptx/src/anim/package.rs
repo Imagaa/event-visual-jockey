@@ -92,6 +92,29 @@ pub fn write(path: &Path, m: &Manifest, blobs: &[(String, Vec<u8>)]) -> Result<(
     Ok(())
 }
 
+/// Reads only the manifest (cheap: no image decoding).
+pub fn read_manifest(path: &Path) -> Result<Manifest> {
+    let f = std::fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let mut z = zip::ZipArchive::new(std::io::BufReader::new(f)).context("not an EVJ animation package")?;
+    let mut text = String::new();
+    z.by_name("anim.json").context("anim.json missing")?.take(16 << 20).read_to_string(&mut text)?;
+    let m: Manifest = serde_json::from_str(&text).context("bad anim.json")?;
+    ensure!(m.format == FORMAT, "animation package format {} (expected {FORMAT})", m.format);
+    Ok(m)
+}
+
+/// `.evjanim` files.
+pub fn is_package(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("evjanim"))
+}
+
+/// The first embedded video of a package: its file (next to the package) and start time.
+pub fn first_video(path: &Path) -> Option<(std::path::PathBuf, f64)> {
+    let m = read_manifest(path).ok()?;
+    let v = m.layers.iter().find_map(|l| l.video.as_ref())?;
+    Some((path.parent()?.join(&v.file), v.start))
+}
+
 /// Reads the manifest and decodes every sprite.
 pub fn read(path: &Path) -> Result<(Manifest, std::collections::HashMap<String, Pixmap>)> {
     let f = std::fs::File::open(path).with_context(|| format!("open {}", path.display()))?;

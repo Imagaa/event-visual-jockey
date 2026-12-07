@@ -824,6 +824,8 @@ name = "evj-media"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "evj-core",
+ "evj-pptx",
  "evj-render",
  "ffmpeg-next",
  "snap",
@@ -856,6 +858,7 @@ dependencies = [
  "anyhow",
  "evj-core",
  "evj-media",
+ "evj-pptx",
  "windows",
 ]
 

@@ -1,4 +1,5 @@
 mod clip;
+pub mod anim;
 pub mod audio;
 pub mod convert;
 pub mod image;

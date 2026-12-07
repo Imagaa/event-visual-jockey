@@ -111,6 +111,9 @@ pub struct UiState {
     /// Sound outputs of this laptop (settings.json); `audio_dirty` = main saves them.
     pub audio: crate::audioset::AudioSettings,
     pub audio_dirty: bool,
+    /// How PowerPoint files are imported on this laptop (settings.json); main saves it when dirty.
+    pub pptx_engine: evj_core::slides::PptxEngine,
+    pub pptx_engine_dirty: bool,
     /// The last Preview choice clashed with Program and was refused.
     pub audio_refused: bool,
     pub preview_holds: [crate::meters::Hold; 2],
@@ -260,6 +263,8 @@ impl UiState {
             default_audio_device: None,
             audio: Default::default(),
             audio_dirty: false,
+            pptx_engine: Default::default(),
+            pptx_engine_dirty: false,
             audio_refused: false,
             preview_holds: Default::default(),
             master_volume: 1.0,
@@ -929,6 +934,16 @@ fn top_bar(ui: &mut egui::Ui, st: &mut UiState, snap: &Snapshot, act: &mut Actio
                     act.menu = Some(Menu::ImportPresentation);
                     ui.close();
                 }
+                ui.menu_button("PPTX engine", |ui| {
+                    ui.label(RichText::new("How PowerPoint files become slides on this laptop").small().weak());
+                    for e in evj_core::slides::PptxEngine::ALL {
+                        if ui.radio(st.pptx_engine == e, e.label()).clicked() && st.pptx_engine != e {
+                            st.pptx_engine = e;
+                            st.pptx_engine_dirty = true;
+                        }
+                    }
+                    ui.label(RichText::new("Applies to the next import. Already imported decks stay as they are.").small().weak());
+                });
                 if ui.button("Shortcuts…  (F1)").clicked() {
                     crate::dock::open(&mut st.layout, crate::dock::Panel::Shortcuts);
                     ui.close();

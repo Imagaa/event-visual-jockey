@@ -17,6 +17,12 @@ fn relative_paths() {
     assert_eq!(relative_to(Path::new("D:/other/a.mp4"), base), None, "different drive stays absolute");
 }
 
+/// A media path outside the show folder that is absolute on this platform.
+#[cfg(windows)]
+const ELSEWHERE: &str = "Z:/elsewhere/b.mp4";
+#[cfg(not(windows))]
+const ELSEWHERE: &str = "/elsewhere/b.mp4";
+
 #[test]
 fn save_load_round_trip_with_relative_media() {
     let dir = tmp("rt");
@@ -24,14 +30,14 @@ fn save_load_round_trip_with_relative_media() {
     let media = dir.join("media").join("a.mov");
     std::fs::write(&media, b"x").unwrap();
     let mut p = Project::new_default();
-    p.decks[0].place(0, 0, &[media.clone(), PathBuf::from("Z:/elsewhere/b.mp4")]);
+    p.decks[0].place(0, 0, &[media.clone(), PathBuf::from(ELSEWHERE)]);
     let file = dir.join("show.vjproj");
     save(&p, &file).unwrap();
 
     let text = std::fs::read_to_string(&file).unwrap();
     let dir_json = serde_json::to_string(&dir.to_string_lossy()).unwrap();
     assert!(text.contains("media") && !text.contains(dir_json.trim_matches('"')), "stored relative: {text}");
-    assert!(text.contains("Z:"), "other drive stays absolute");
+    assert!(text.contains(ELSEWHERE), "other drive stays absolute");
 
     // Move the whole folder: relative media still resolves.
     let moved = tmp("rt-moved");
@@ -40,7 +46,7 @@ fn save_load_round_trip_with_relative_media() {
     let back = load(&moved.join("show.vjproj")).unwrap();
     let clip = back.decks[0].clip(0, 0).unwrap();
     assert!(clip.path.exists(), "{:?}", clip.path);
-    assert_eq!(back.decks[0].clip(0, 1).unwrap().path, PathBuf::from("Z:/elsewhere/b.mp4"));
+    assert_eq!(back.decks[0].clip(0, 1).unwrap().path, PathBuf::from(ELSEWHERE));
 }
 
 #[test]

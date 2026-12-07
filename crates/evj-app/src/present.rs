@@ -4,7 +4,7 @@ use crate::thumbs::{Thumb, Thumbnailer};
 use crate::ui::{Actions, UiState};
 use egui::{Color32, RichText, vec2};
 use evj_core::model::Clip;
-use evj_core::slides::{SlideDeck, SlidePos};
+use evj_core::slides::{PptxEngine, SlideDeck, SlidePos};
 use evj_core::transition::{TransitionPreset, resolve_preset};
 use evj_engine::{Command, Pointer, Snapshot};
 use std::collections::HashMap;
@@ -521,6 +521,25 @@ pub enum Imported {
     Failed { input: PathBuf, error: String },
 }
 
+/// The PPTX engine of this laptop (settings.json `presentations.pptx_engine`).
+pub fn load_engine(file: &Path) -> PptxEngine {
+    let v: Option<serde_json::Value> = std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str(&t).ok());
+    v.and_then(|v| serde_json::from_value(v.get("presentations")?.get("pptx_engine")?.clone()).ok()).unwrap_or_default()
+}
+
+pub fn save_engine(file: &Path, engine: PptxEngine) {
+    crate::shortcuts::write_section(file, "presentations", serde_json::json!({ "pptx_engine": engine }));
+}
+
+/// What the status line says while a file imports.
+pub fn importing_note(engine: PptxEngine) -> &'static str {
+    match engine {
+        PptxEngine::PowerPoint => "slides, animations and notes (PowerPoint runs hidden when installed, else EVJ's engine)",
+        PptxEngine::Evj => "slides, animations and notes (EVJ's built-in engine)",
+        PptxEngine::LibreOffice => "static slides through LibreOffice",
+    }
+}
+
 /// Office exports every slide's animations as video: large decks take minutes.
 const IMPORT_TIMEOUT: Duration = Duration::from_secs(45 * 60);
 
@@ -545,7 +564,7 @@ impl Imports {
         Imports { list: Vec::new() }
     }
 
-    pub fn start(&mut self, input: PathBuf, out: PathBuf, width: u32, height: u32) -> Result<(), String> {
+    pub fn start(&mut self, input: PathBuf, out: PathBuf, width: u32, height: u32, engine: PptxEngine) -> Result<(), String> {
         let kind = match input.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).as_deref() {
             Some("pdf") => "pdf",
             Some("pptx" | "ppt" | "pptm" | "ppsx" | "pps" | "odp") => "pptx",
@@ -561,7 +580,7 @@ impl Imports {
         std::thread::Builder::new()
             .name("evj-import".into())
             .spawn(move || {
-                let outcome = run_import(&exe, kind, &i, &out, width, height, &c);
+                let outcome = run_import(&exe, kind, &i, &out, width, height, engine, &c);
                 if let Ok(mut s) = r.lock() {
                     *s = Some(outcome);
                 }
@@ -604,12 +623,17 @@ impl Imports {
     }
 }
 
-fn run_import(exe: &Path, kind: &str, input: &Path, out: &Path, width: u32, height: u32, cancel: &AtomicBool) -> Result<PathBuf, String> {
+#[allow(clippy::too_many_arguments)]
+fn run_import(exe: &Path, kind: &str, input: &Path, out: &Path, width: u32, height: u32, engine: PptxEngine, cancel: &AtomicBool) -> Result<PathBuf, String> {
     use std::io::Read;
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut args: Vec<std::ffi::OsString> = vec![kind.into(), input.into(), out.into(), width.to_string().into(), height.to_string().into()];
+    if kind == "pptx" {
+        args.push(engine.arg().into());
+    }
     let mut child = std::process::Command::new(exe)
-        .args([kind.as_ref(), input.as_os_str(), out.as_os_str(), width.to_string().as_ref(), height.to_string().as_ref()])
+        .args(&args)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .stdin(Stdio::null())
@@ -701,6 +725,19 @@ mod tests {
         imported(&mut st, &bad, Err("boom".into()));
         assert_eq!(st.import_errors.get(&bad).map(String::as_str), Some("boom"));
         assert_eq!(st.project.decks[0].clip(1, 1).unwrap().path, bad, "the slot keeps the source for a retry");
+    }
+
+    #[test]
+    fn pptx_engine_setting_round_trips_beside_other_sections() {
+        let d = std::env::temp_dir().join(format!("evj-engine-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("settings.json");
+        std::fs::write(&f, r#"{"audio":{"preview_volume":0.5}}"#).unwrap();
+        assert_eq!(load_engine(&f), PptxEngine::PowerPoint, "default");
+        save_engine(&f, PptxEngine::Evj);
+        assert_eq!(load_engine(&f), PptxEngine::Evj);
+        assert!(std::fs::read_to_string(&f).unwrap().contains("preview_volume"), "other settings kept");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

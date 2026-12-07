@@ -1,6 +1,7 @@
-//! PPTX → slides via PowerPoint (COM automation from a PowerShell script, no window shown).
+//! PPTX → slides: via PowerPoint (COM automation from a PowerShell script, no window shown),
+//! EVJ's own engine (`evj-pptx`, pure Rust), or LibreOffice → PDF — chosen per laptop.
 use anyhow::{Context, Result, bail, ensure};
-use evj_core::slides::{Slide, SlideDeck};
+use evj_core::slides::{PptxEngine, Slide, SlideDeck};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
@@ -52,26 +53,87 @@ pub fn libreoffice() -> Option<std::path::PathBuf> {
         .find(|p| p.exists())
 }
 
-/// PowerPoint when present (full fidelity + animations); otherwise LibreOffice → PDF (static slides).
+/// Office Open XML presentations, which EVJ's own engine reads.
+pub fn evj_can_read(path: &Path) -> bool {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
+    matches!(ext.as_deref(), Some("pptx" | "pptm" | "ppsx" | "ppsm" | "potx"))
+}
+
+/// The importer that runs for a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    PowerPoint,
+    Evj,
+    LibreOffice,
+}
+
+/// Which importer a file gets, from the laptop's setting and what is installed. PowerPoint stays
+/// the default where it exists; without it EVJ's engine takes over (old .ppt / .odp need
+/// PowerPoint or LibreOffice).
+pub fn route(engine: PptxEngine, path: &Path, has_powerpoint: bool, has_libreoffice: bool) -> Result<Route> {
+    let ooxml = evj_can_read(path);
+    let order: [Route; 3] = match engine {
+        PptxEngine::PowerPoint => [Route::PowerPoint, Route::Evj, Route::LibreOffice],
+        PptxEngine::Evj => [Route::Evj, Route::PowerPoint, Route::LibreOffice],
+        PptxEngine::LibreOffice => [Route::LibreOffice, Route::Evj, Route::PowerPoint],
+    };
+    let available = |r: Route| match r {
+        Route::PowerPoint => has_powerpoint,
+        Route::Evj => ooxml,
+        Route::LibreOffice => has_libreoffice,
+    };
+    match order.into_iter().find(|r| available(*r)) {
+        Some(r) => Ok(r),
+        None => bail!("{} files need Microsoft PowerPoint or LibreOffice on this laptop. Save the presentation as .pptx (EVJ reads it itself) or as PDF.", path.extension().map(|e| e.to_string_lossy().to_ascii_uppercase()).unwrap_or_default()),
+    }
+}
+
+/// Imports with the default engine choice (PowerPoint when installed, else EVJ).
 pub fn import_pptx(pptx: &Path, out_dir: &Path, width: u32, height: u32) -> Result<SlideDeck> {
+    import_pptx_with(pptx, out_dir, width, height, PptxEngine::default())
+}
+
+/// Imports `pptx` into `out_dir` (slide PNGs, animations, notes, `deck.json`) with `engine`.
+pub fn import_pptx_with(pptx: &Path, out_dir: &Path, width: u32, height: u32, engine: PptxEngine) -> Result<SlideDeck> {
     let pptx = std::path::absolute(pptx)?;
     ensure!(pptx.exists(), "{} not found", pptx.display());
-    let has_powerpoint = std::env::var_os("EVJ_NO_POWERPOINT").is_none() && powerpoint_installed();
-    if !has_powerpoint {
-        let Some(soffice) = libreoffice() else {
-            bail!("PPTX import needs Microsoft PowerPoint or LibreOffice on this laptop. Or save the presentation as PDF and import the PDF.");
-        };
-        let tmp = std::env::temp_dir().join(format!("evj-lo-{}", std::process::id()));
-        std::fs::create_dir_all(&tmp)?;
-        let st = Command::new(soffice).args(["--headless", "--convert-to", "pdf", "--outdir"]).arg(&tmp).arg(&pptx).creation_flags(CREATE_NO_WINDOW).status()?;
-        let pdf = tmp.join(pptx.file_stem().unwrap_or_default()).with_extension("pdf");
-        ensure!(st.success() && pdf.exists(), "LibreOffice could not convert {}", pptx.display());
-        let mut deck = crate::pdf::import_pdf(&pdf, out_dir, width, height)?;
-        deck.source = pptx.clone();
-        deck.save(&std::path::absolute(out_dir)?)?;
-        let _ = std::fs::remove_dir_all(&tmp);
-        return Ok(deck);
+    // Asking Windows for PowerPoint starts PowerShell: only when the choice depends on it.
+    let route = if engine == PptxEngine::Evj && evj_can_read(&pptx) {
+        Route::Evj
+    } else {
+        let has_powerpoint = std::env::var_os("EVJ_NO_POWERPOINT").is_none() && powerpoint_installed();
+        route(engine, &pptx, has_powerpoint, libreoffice().is_some())?
+    };
+    match route {
+        Route::Evj => via_evj(&pptx, out_dir, width, height),
+        Route::LibreOffice => via_libreoffice(&pptx, out_dir, width, height),
+        Route::PowerPoint => via_powerpoint(&pptx, out_dir, width, height),
     }
+}
+
+/// EVJ's own engine (pure Rust): bundled fonts live in `fonts\` next to the importer.
+fn via_evj(pptx: &Path, out_dir: &Path, width: u32, height: u32) -> Result<SlideDeck> {
+    let opts = evj_pptx::import::Options::new(width, height);
+    evj_pptx::import::import(pptx, out_dir, &opts)
+}
+
+/// LibreOffice → PDF → slide images (static slides).
+fn via_libreoffice(pptx: &Path, out_dir: &Path, width: u32, height: u32) -> Result<SlideDeck> {
+    let Some(soffice) = libreoffice() else { bail!("LibreOffice is not installed on this laptop") };
+    let tmp = std::env::temp_dir().join(format!("evj-lo-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp)?;
+    let st = Command::new(soffice).args(["--headless", "--convert-to", "pdf", "--outdir"]).arg(&tmp).arg(pptx).creation_flags(CREATE_NO_WINDOW).status()?;
+    let pdf = tmp.join(pptx.file_stem().unwrap_or_default()).with_extension("pdf");
+    ensure!(st.success() && pdf.exists(), "LibreOffice could not convert {}", pptx.display());
+    let mut deck = crate::pdf::import_pdf(&pdf, out_dir, width, height)?;
+    deck.source = pptx.to_path_buf();
+    deck.save(&std::path::absolute(out_dir)?)?;
+    let _ = std::fs::remove_dir_all(&tmp);
+    Ok(deck)
+}
+
+/// PowerPoint (COM automation through PowerShell): full fidelity, animations recorded as video.
+fn via_powerpoint(pptx: &Path, out_dir: &Path, width: u32, height: u32) -> Result<SlideDeck> {
     std::fs::create_dir_all(out_dir)?;
     let out_dir = std::path::absolute(out_dir)?;
     let script = std::env::temp_dir().join(format!("evj-pptx-{}.ps1", std::process::id()));
@@ -80,7 +142,7 @@ pub fn import_pptx(pptx: &Path, out_dir: &Path, width: u32, height: u32) -> Resu
     let out = Command::new(powershell())
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(&script)
-        .arg(&pptx)
+        .arg(pptx)
         .arg(&out_dir)
         .args([width.to_string(), height.to_string()])
         .creation_flags(CREATE_NO_WINDOW)
@@ -95,7 +157,7 @@ pub fn import_pptx(pptx: &Path, out_dir: &Path, width: u32, height: u32) -> Resu
     let slides = parse_slides(&stdout, &out_dir)?;
     ensure!(!slides.is_empty(), "the presentation has no slides");
     let title = pptx.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let deck = SlideDeck { title, source: pptx.clone(), width, height, slides };
+    let deck = SlideDeck { title, source: pptx.to_path_buf(), width, height, slides };
     deck.save(&out_dir)?;
     Ok(deck)
 }
@@ -113,5 +175,20 @@ mod tests {
         assert_eq!(s[1].video.as_deref(), Some(dir.join("slide002.mp4").as_path()));
         assert_eq!(s[1].steps, vec![0.0, 0.0, 0.5]);
         assert!(super::parse_slides("SLIDE|a|b\n", dir).is_err());
+    }
+
+    #[test]
+    fn engine_routes() {
+        use super::{Route, route};
+        use evj_core::slides::PptxEngine as E;
+        let p = std::path::Path::new("talk.pptx");
+        let old = std::path::Path::new("old.ppt");
+        assert_eq!(route(E::PowerPoint, p, true, false).unwrap(), Route::PowerPoint, "PowerPoint stays the default");
+        assert_eq!(route(E::PowerPoint, p, false, true).unwrap(), Route::Evj, "no PowerPoint: EVJ, not LibreOffice");
+        assert_eq!(route(E::Evj, p, true, true).unwrap(), Route::Evj);
+        assert_eq!(route(E::Evj, old, true, false).unwrap(), Route::PowerPoint, "EVJ cannot read .ppt");
+        assert_eq!(route(E::LibreOffice, p, true, true).unwrap(), Route::LibreOffice);
+        assert_eq!(route(E::LibreOffice, p, false, false).unwrap(), Route::Evj);
+        assert!(route(E::PowerPoint, old, false, false).is_err());
     }
 }

@@ -103,6 +103,43 @@ impl SlideDeck {
     }
 }
 
+/// Which program turns a PowerPoint file into slides (per laptop, settings.json).
+/// `PowerPoint` (default) uses PowerPoint when it is installed and EVJ's own engine otherwise;
+/// `Evj` always uses EVJ's engine; `LibreOffice` uses LibreOffice (static slides) when installed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PptxEngine {
+    #[default]
+    PowerPoint,
+    Evj,
+    LibreOffice,
+}
+
+impl PptxEngine {
+    pub const ALL: [PptxEngine; 3] = [PptxEngine::PowerPoint, PptxEngine::Evj, PptxEngine::LibreOffice];
+
+    /// Command-line spelling (`evj-import … <engine>`).
+    pub fn arg(self) -> &'static str {
+        match self {
+            PptxEngine::PowerPoint => "powerpoint",
+            PptxEngine::Evj => "evj",
+            PptxEngine::LibreOffice => "libreoffice",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<PptxEngine> {
+        PptxEngine::ALL.into_iter().find(|e| e.arg().eq_ignore_ascii_case(s.trim()))
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PptxEngine::PowerPoint => "PowerPoint (when installed, else EVJ)",
+            PptxEngine::Evj => "EVJ built-in engine",
+            PptxEngine::LibreOffice => "LibreOffice (static slides)",
+        }
+    }
+}
+
 /// PowerPoint / PDF files EVJ imports into a slide deck.
 pub fn is_presentation(path: &Path) -> bool {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase());

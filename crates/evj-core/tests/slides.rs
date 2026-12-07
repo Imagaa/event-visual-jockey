@@ -69,3 +69,17 @@ fn presentation_files_are_recognised() {
     assert!(!is_presentation(std::path::Path::new("deck.json")));
     assert!(!is_presentation(std::path::Path::new("a.mp4")));
 }
+
+#[test]
+fn pptx_engine_choice_round_trips() {
+    use evj_core::slides::PptxEngine;
+    assert_eq!(PptxEngine::default(), PptxEngine::PowerPoint, "PowerPoint stays the default");
+    for e in PptxEngine::ALL {
+        assert_eq!(PptxEngine::parse(e.arg()), Some(e));
+        let json = serde_json::to_string(&e).unwrap();
+        assert_eq!(serde_json::from_str::<PptxEngine>(&json).unwrap(), e);
+    }
+    assert_eq!(PptxEngine::parse("EVJ"), Some(PptxEngine::Evj));
+    assert_eq!(PptxEngine::parse("keynote"), None);
+    assert_eq!(serde_json::to_string(&PptxEngine::Evj).unwrap(), "\"evj\"");
+}

@@ -126,6 +126,7 @@ fn cache_load(dir: &Path, path: &Path) -> Option<(ClipInfo, Vec<u8>)> {
         "MediaFoundation" => DecoderKind::MediaFoundation,
         "Ffmpeg" => DecoderKind::Ffmpeg,
         "Audio" => DecoderKind::Audio,
+        "Slides" => DecoderKind::Slides,
         _ => return None,
     };
     let rgba = bytes[nl + 1..].to_vec();
