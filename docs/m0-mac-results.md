@@ -154,6 +154,8 @@ Raw reports: `~/.cache/evj-m0-bench` (set A) and `~/.cache/evj-m0-bench2` (set B
 
 ## Perlu dicek pemilik di Mac
 
+> **Hasil cek pemilik (8 Des 2026):** langkah 1–6 sudah dicoba di MacBook Intel pemilik — tidak ada error; gerak mulus, gambar utuh di Retina, menutup output 2 tidak menghentikan output 1, menutup control menghentikan aplikasi.
+
 Saya menjalankan semuanya lewat ssh: jendela bisa dibuka dan angka tercatat, tetapi saya **tidak bisa melihat
 layar** (tangkapan layar dari ssh hanya menampilkan wallpaper). Mohon dicek langsung di Mac:
 
