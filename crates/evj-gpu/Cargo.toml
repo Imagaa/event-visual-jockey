@@ -15,3 +15,13 @@ bytemuck = "1"
 
 [dev-dependencies]
 png = "0.18"
+
+# A window-less CAMetalLayer to test OutputSurface on Metal (wgpu-hal already builds this crate).
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2 = "0.6"
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer"] }
+
+# Windows parity test only: the D3D11 engine renders the same built-ins from HLSL.
+[target.'cfg(windows)'.dev-dependencies]
+evj-render = { path = "../evj-render" }
+windows = { workspace = true, features = ["Win32_Graphics_Dxgi_Common"] }

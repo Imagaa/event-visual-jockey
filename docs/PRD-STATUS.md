@@ -138,3 +138,19 @@ Rust murni (tanpa API platform), dibangun & diuji di macOS x86_64, dibangun untu
 | Font | ✅ | tertanam (EOT, termasuk XOR), sistem, Carlito/Caladea/Liberation dibundel (OFL) |
 | Tidak dikerjakan | — | chart, WordArt/3D, persamaan, motion path, emphasis, audio tertanam, format .ppt lama |
 
+
+## Mesin grafis wgpu (`crates/evj-gpu`, M1 versi Mac, sejak 2026-12)
+
+Pengganti `evj-render` (Direct3D 11) di atas wgpu: Metal di Mac, DirectX 12 di Windows (rancangan `docs/superpowers/specs/2026-12-08-evj-macos-wgpu-design.md` §8.2, di luar git). Dibangun **di samping** `evj-render`; engine dan app belum memakainya (M3 Mac, M5 Windows), jadi build Windows v0.2 tidak berubah. Bukti: `cargo test -p evj-gpu` (52 test) di MacBook Intel (Iris Plus 640, Metal), `cargo build -p evj-gpu --target aarch64-apple-darwin`, `cargo check --target x86_64-pc-windows-msvc --workspace --tests`, clippy bersih (Mac + target Windows).
+
+| Bagian | Status | Catatan |
+|---|---|---|
+| Device (Metal / DX12, BC wajib, daftar adapter, device lost) | ✅ | `destroy()` → `lost()` true tanpa panic; DX12 belum dijalankan |
+| Tekstur HAP BC1/BC3 (padding + `uv_scale`), RGBA, NV12 dua plane, readback | ✅ | ukuran 0 / di atas batas GPU / data kurang → `Err`, bukan panic; baris tidak kelipatan 256 byte |
+| Staging ring HAP (5 slot, rekomendasi M0) | ✅ | upload tanpa `write_texture` di render thread; A/B ulang di bench M3 |
+| Blit RGBA / HAP Q (YCoCg) / NV12 BT.709 & 601 + blend tetap Alpha/Screen/Multiply | ✅ | viewport di luar target dipotong (fit mode fill) |
+| Compositor 10 blend mode | ✅ | sama dengan referensi CPU ±2; 8 layer dalam satu encoder |
+| Efek & transisi bawaan di WGSL (19 + 12) + library hot-reload `.wgsl` | ✅ | metadata identik dengan `.hlsl`; 50 golden image Metal; error shader pengguna = `Err` dengan nomor baris file |
+| Output surface (Fifo, Lost/Outdated → configure ulang) | 🟡 | diuji pada `CAMetalLayer` tanpa jendela; jendela sungguhan, monitor dicabut: M3 |
+| Timer GPU (timestamp query) | 🟡 | opsional; Iris Plus 640 tidak punya timestamp → tidak aktif; jalur timestamp belum pernah jalan |
+| Paritas HLSL ↔ WGSL | ⏳ | `cargo test -p evj-gpu --test parity_windows -- --ignored` (D3D11 WARP vs DX12 WARP) saat uji Windows akhir |

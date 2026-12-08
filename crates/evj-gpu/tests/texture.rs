@@ -101,8 +101,7 @@ fn read_block(g: &Gpu, tex: &Texture) -> Vec<u8> {
     g.queue.submit([enc.finish()]);
     buf.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
     g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    let v = buf.slice(..8).get_mapped_range().to_vec();
-    v
+    buf.slice(..8).get_mapped_range().to_vec()
 }
 
 #[test]

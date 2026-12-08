@@ -865,10 +865,14 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "evj-core",
+ "evj-render",
  "naga",
+ "objc2 0.6.4",
+ "objc2-quartz-core 0.3.2",
  "png",
  "pollster",
  "wgpu",
+ "windows",
 ]
 
 [[package]]

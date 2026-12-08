@@ -11,7 +11,9 @@ mod gpu;
 mod library;
 mod pipeline;
 mod staging;
+mod surface;
 mod texture;
+mod timer;
 mod uniforms;
 
 pub use blit::{Blitter, Shade};
@@ -21,5 +23,7 @@ pub use gpu::{Gpu, GpuOptions, display_adapters};
 pub use library::{EffectInfo, Entry, Library, Source};
 pub use pipeline::FixedBlend;
 pub use staging::{DEFAULT_SLOTS, StagingRing};
+pub use surface::{OutputSurface, Retry, acquire_policy};
 pub use texture::{BcFormat, RenderTarget, TARGET_FORMAT, Texture, read_rgba};
+pub use timer::GpuTimer;
 pub use uniforms::UniformRing;

@@ -192,6 +192,14 @@ What changes in the verdicts:
   reproduced here); odd-size padding tests cannot detect padding bleed; truncated-file / ProRes tests
   accept either outcome; HEVC 10-bit untested; outputs on different displays untested.
 
+## M1 follow-up
+
+M1 built the graphics engine on wgpu (`crates/evj-gpu`) with these recommendations applied: a 5-slot
+staging ring for HAP (Write kept as `Texture::upload`), Fifo output surfaces, NV12 / YCoCg conversion in
+EVJ's own shader, and an optional GPU timer that stays off on this Iris Plus 640 (no timestamp queries).
+Status and what is still open: [PRD-STATUS → Mesin grafis wgpu](PRD-STATUS.md#mesin-grafis-wgpu-cratesevj-gpu-m1-versi-mac-sejak-2026-12).
+The staging-vs-write A/B under two outputs is re-measured when the engine moves over (M3).
+
 ## Perlu dicek pemilik di Mac
 
 > **Hasil cek pemilik (8 Des 2026):** langkah 1–6 sudah dicoba di MacBook Intel pemilik — tidak ada error; gerak mulus, gambar utuh di Retina, menutup output 2 tidak menghentikan output 1, menutup control menghentikan aplikasi.

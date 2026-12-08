@@ -64,3 +64,14 @@ Sudah ada: `crates/evj-pptx` (impor tanpa Office/LibreOffice, animasi bergerak, 
 - [ ] Audio tertanam (sekarang diabaikan).
 - [ ] Versi Mac EVJ (wgpu) memakai `evj-pptx` apa adanya: adaptor `.evjanim` → tekstur (seperti `evj-media::anim`).
 
+## 6. EVJ untuk macOS + Windows di atas wgpu
+
+Rancangan: `docs/superpowers/specs/2026-12-08-evj-macos-wgpu-design.md` §8.5 (di luar git). Selama belum lolos uji Windows akhir, v0.2.0 tetap rilis Windows untuk acara.
+
+- [x] M0 spike Mac: HAP BC + VideoToolbox + egui-wgpu + multi-output ([hasil](m0-mac-results.md)).
+- [x] M1 mesin grafis `crates/evj-gpu` + semua efek/transisi di WGSL, teruji di Mac ([status](PRD-STATUS.md#mesin-grafis-wgpu-cratesevj-gpu-m1-versi-mac-sejak-2026-12)).
+- [ ] M2 media di Mac (AVFoundation/VideoToolbox, gambar, FFmpeg universal, Convert to HAP).
+- [ ] M3 engine & app di Mac (egui-wgpu, output/hotplug, dialog, menu, ⌘) — engine pindah dari `evj-render` ke `evj-gpu`, efek `.hlsl` berhenti dimuat.
+- [ ] M4 presentasi & audio di Mac. M5 jalur Windows wgpu (DX12, interop MF → D3D12). M6 rilis (DMG universal, installer Windows).
+- [ ] Uji Windows akhir, termasuk paritas efek HLSL ↔ WGSL (`cargo test -p evj-gpu --test parity_windows -- --ignored`) dan golden image DX12 (`EVJ_UPDATE_GOLDEN=1 cargo test -p evj-gpu --test effects`).
+- [ ] Timer GPU di perangkat yang punya timestamp query (Apple Silicon, Windows).
