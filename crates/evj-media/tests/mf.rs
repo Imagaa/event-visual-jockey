@@ -1,3 +1,4 @@
+#![cfg(windows)]
 use evj_media::mf::{MfVideo, VideoFrame, mf_init_thread};
 use evj_render::{DeviceKind, Gpu};
 use std::path::{Path, PathBuf};

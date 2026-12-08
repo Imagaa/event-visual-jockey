@@ -1,20 +1,16 @@
 //! Media Foundation video decoding. With a D3D11 device: hardware decode + GPU colour conversion,
 //! frames stay on the GPU. Without: MF software decode into system memory.
+#![cfg(windows)]
 use anyhow::{Context, Result, bail};
 use std::path::Path;
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::core::{GUID, HSTRING, Interface};
 
+/// Old name of [`crate::init_thread`] (COM + Media Foundation start-up), kept for Windows code.
 pub fn mf_init_thread() -> Result<()> {
-    unsafe {
-        // S_FALSE (already initialised) is fine; a different apartment on this thread is too — MF objects are free-threaded.
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
-    }
-    Ok(())
+    crate::platform::init_thread()
 }
 
 pub enum VideoFrame {

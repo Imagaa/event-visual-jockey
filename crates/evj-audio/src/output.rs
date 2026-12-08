@@ -3,7 +3,7 @@ use crate::mixer::{CHANNELS, Cmd, Meters, Mixer, Voice, VoiceHandle};
 use anyhow::{Context, Result, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use evj_media::audio::AudioDecoder;
-use evj_media::mf::mf_init_thread;
+use evj_media::init_thread;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
@@ -111,7 +111,7 @@ fn open_stream(route: &Route, fallback: bool) -> Result<(cpal::Stream, Sender<Cm
 }
 
 fn decode(path: &Path, rate: u32, start_at: f64, looping: bool, mut ring: rtrb::Producer<f32>, stop: &AtomicBool) -> Result<()> {
-    mf_init_thread()?;
+    init_thread()?;
     let mut d = AudioDecoder::open(path, rate)?;
     if start_at > 0.0 {
         d.seek(start_at)?;

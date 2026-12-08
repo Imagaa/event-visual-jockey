@@ -41,7 +41,7 @@ impl Waveforms {
         let (tx, jobs) = channel::<PathBuf>();
         let (out, rx) = channel();
         let _ = std::thread::Builder::new().name("evj-waveform".into()).spawn(move || {
-            let _ = evj_media::mf::mf_init_thread();
+            let _ = evj_media::init_thread();
             for path in jobs {
                 let peaks = decode(&path);
                 if out.send((path, peaks)).is_err() {

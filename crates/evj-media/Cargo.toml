@@ -12,11 +12,28 @@ snap.workspace = true
 evj-core = { path = "../evj-core" }
 evj-pptx = { path = "../evj-pptx" }
 ffmpeg-next = { version = "9", optional = true }
+
+[target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
   "Win32_Foundation", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common",
   "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant",
   "Win32_Graphics_Imaging",
 ] }
 
-[dev-dependencies]
+# AVFoundation / VideoToolbox decode straight into evj-gpu (wgpu on Metal) textures.
+[target.'cfg(target_os = "macos")'.dependencies]
+evj-gpu = { path = "../evj-gpu" }
+wgpu.workspace = true
+# `exception`: Objective-C exceptions from AVFoundation become `Err`, not an abort.
+objc2 = { version = "0.6", features = ["exception"] }
+objc2-foundation = "0.3"
+objc2-av-foundation = { version = "0.3", features = ["objc2-core-media"] }
+objc2-core-media = "0.3"
+objc2-core-video = { version = "0.3", features = ["objc2-io-surface"] }
+objc2-core-foundation = "0.3"
+objc2-metal = "0.3"
+# Its CoreFoundation glue (default features) is needed by objc2-core-video's IOSurface API.
+objc2-io-surface = "0.3"
+
+[target.'cfg(windows)'.dev-dependencies]
 evj-render = { path = "../evj-render" }

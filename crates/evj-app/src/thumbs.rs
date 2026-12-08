@@ -2,7 +2,8 @@
 use anyhow::{Context, Result};
 use evj_media::hap::{HapFormat, HapReader, is_hap};
 use evj_media::image::{is_image, load_image};
-use evj_media::mf::{MfVideo, VideoFrame, mf_init_thread};
+use evj_media::init_thread;
+use evj_media::mf::{MfVideo, VideoFrame};
 use evj_media::mov::read_video_track;
 use evj_media::{ClipInfo, DecoderKind};
 use evj_render::{Blitter, DeviceKind, Gpu, RenderTarget, Shade, Texture, fit_rect};
@@ -31,7 +32,7 @@ impl Thumbnailer {
         let (tx, jobs) = channel::<PathBuf>();
         let (done, rx) = channel();
         let _ = std::thread::Builder::new().name("evj-thumbs".into()).spawn(move || {
-            let _ = mf_init_thread();
+            let _ = init_thread();
             let Ok(gpu) = Gpu::new(DeviceKind::Warp) else { return };
             let Ok(blitter) = Blitter::new(&gpu) else { return };
             // Decoding a frame of every video (software, big 4K files) keeps several cores busy
@@ -124,6 +125,7 @@ fn cache_load(dir: &Path, path: &Path) -> Option<(ClipInfo, Vec<u8>)> {
         "Hap" => DecoderKind::Hap,
         "Image" => DecoderKind::Image,
         "MediaFoundation" => DecoderKind::MediaFoundation,
+        "AvFoundation" => DecoderKind::AvFoundation,
         "Ffmpeg" => DecoderKind::Ffmpeg,
         "Audio" => DecoderKind::Audio,
         "Slides" => DecoderKind::Slides,

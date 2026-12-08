@@ -1,12 +1,28 @@
-//! "Convert to HAP" via ffmpeg.exe (bundled next to evj.exe, or on PATH).
+//! "Convert to HAP" via the ffmpeg program (Windows: ffmpeg.exe next to evj.exe; macOS: in the
+//! app bundle's Resources), or the one on PATH.
 use anyhow::{Context, Result, bail};
 use std::io::{BufRead, BufReader, Read};
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// Windows: no console window flashing up for the child process.
+#[cfg(windows)]
+fn hidden(cmd: &mut Command) -> &mut Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    cmd.creation_flags(CREATE_NO_WINDOW)
+}
+#[cfg(not(windows))]
+fn hidden(cmd: &mut Command) -> &mut Command {
+    cmd
+}
+
+/// `ffmpeg` on PATH, if it runs.
+fn on_path() -> Option<PathBuf> {
+    let ok = hidden(Command::new("ffmpeg").arg("-version")).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    ok.ok().filter(|s| s.success()).map(|_| PathBuf::from("ffmpeg"))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HapVariant {
@@ -29,13 +45,27 @@ impl HapVariant {
 }
 
 /// ffmpeg.exe next to the running exe, else the one on PATH.
+#[cfg(windows)]
 pub fn find_ffmpeg() -> Option<PathBuf> {
     let beside = std::env::current_exe().ok()?.parent()?.join("ffmpeg.exe");
     if beside.exists() {
         return Some(beside);
     }
-    let ok = Command::new("ffmpeg").arg("-version").creation_flags(CREATE_NO_WINDOW).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    ok.ok().filter(|s| s.success()).map(|_| PathBuf::from("ffmpeg"))
+    on_path()
+}
+
+/// The bundled one (`EVJ.app/Contents/Resources/ffmpeg`, next to `Contents/MacOS/evj`), else
+/// `$EVJ_FFMPEG` (development: `third_party/ffmpeg-macos/bin/ffmpeg`), else the one on PATH.
+#[cfg(not(windows))]
+pub fn find_ffmpeg() -> Option<PathBuf> {
+    let bundled = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.join("Resources").join("ffmpeg")));
+    if let Some(p) = bundled.filter(|p| p.is_file()) {
+        return Some(p);
+    }
+    if let Some(p) = std::env::var_os("EVJ_FFMPEG").map(PathBuf::from).filter(|p| p.is_file()) {
+        return Some(p);
+    }
+    on_path()
 }
 
 /// Default output name: `clip.mp4` → `clip.hap.mov` next to it.
@@ -58,14 +88,15 @@ pub fn convert_to_hap(
     if cancel.load(Ordering::Relaxed) {
         bail!("cancelled");
     }
-    let mut child = Command::new(ffmpeg)
-        .args(["-hide_banner", "-nostdin", "-y", "-i"])
-        .arg(input)
-        .args(["-map", "0:v:0", "-map", "0:a?", "-vf", "pad=ceil(iw/4)*4:ceil(ih/4)*4", "-c:v", "hap", "-format", variant.format()])
-        .args(["-chunks", "4", "-c:a", "pcm_s16le", "-progress", "pipe:1", "-nostats"])
-        .arg(output)
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdout(Stdio::piped())
+    let mut child = hidden(
+        Command::new(ffmpeg)
+            .args(["-hide_banner", "-nostdin", "-y", "-i"])
+            .arg(input)
+            .args(["-map", "0:v:0", "-map", "0:a?", "-vf", "pad=ceil(iw/4)*4:ceil(ih/4)*4", "-c:v", "hap", "-format", variant.format()])
+            .args(["-chunks", "4", "-c:a", "pcm_s16le", "-progress", "pipe:1", "-nostats"])
+            .arg(output),
+    )
+    .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .with_context(|| format!("cannot start {}", ffmpeg.display()))?;

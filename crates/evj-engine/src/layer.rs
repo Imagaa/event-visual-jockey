@@ -426,7 +426,7 @@ fn spawn_open(device: &ID3D11Device, clip: &Clip, start: StartAt) -> std::io::Re
         let dev = dev;
         let r = open_clip_from(&path, Some(dev.0), looping, start).map(|p| {
             let secs = attached.map_or(0.0, |a| {
-                let _ = evj_media::mf::mf_init_thread();
+                let _ = evj_media::init_thread();
                 evj_media::audio::AudioDecoder::open(&a, 8000).map_or(0.0, |d| d.duration)
             });
             (p, secs)

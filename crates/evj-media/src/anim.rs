@@ -1,7 +1,8 @@
 //! `.evjanim` slide packages (EVJ's own PPTX engine) as a sequential video source: frames are
 //! rendered on the decoder thread by `evj_pptx`'s player (pure function of time, so seeking is
-//! instant); embedded videos are decoded with Media Foundation in software and composited in.
-use crate::mf::{MfVideo, VideoFrame};
+//! instant); embedded videos are decoded by the system decoder (Media Foundation / AVFoundation)
+//! without a device, so as CPU frames, and composited in.
+use crate::platform::{NativeVideo, VideoFrame};
 use anyhow::Result;
 use evj_pptx::anim::player::{Player, VideoFrame as AnimFrame};
 use evj_pptx::tiny_skia::Pixmap;
@@ -25,7 +26,7 @@ pub fn sound_start(path: &Path) -> Option<f64> {
 struct Embedded {
     file: PathBuf,
     start: f64,
-    video: Option<MfVideo>,
+    video: Option<NativeVideo>,
     failed: bool,
     /// Last decoded frame: tight BGRA, width, height, and its time in the video.
     frame: Option<(Vec<u8>, u32, u32)>,
@@ -92,7 +93,7 @@ impl AnimSource {
                 continue;
             }
             if e.video.is_none() {
-                match MfVideo::open(&e.file, None) {
+                match NativeVideo::open(&e.file, None) {
                     Ok(v) => e.video = Some(v),
                     Err(err) => {
                         evj_core::log::warn("slides", &format!("{}: {err:#}", e.file.display()));

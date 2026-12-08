@@ -1,12 +1,13 @@
 //! One decoder thread per playing clip, frames handed over through a small bounded channel.
 //!
 //! Random-access sources (HAP, images) decode what the engine asks for via [`ClipPlayer::request`]
-//! plus a short look-ahead in the playing direction. Sequential sources (Media Foundation, FFmpeg)
-//! decode forward on their own, looping or ending with [`Msg::End`].
+//! plus a short look-ahead in the playing direction. Sequential sources (the system decoder — Media
+//! Foundation on Windows, AVFoundation on macOS — and FFmpeg) decode forward on their own, looping
+//! or ending with [`Msg::End`].
 use crate::hap::{HapFormat, HapReader, is_hap};
 use crate::image::{is_image, load_image};
-use crate::mf::{MfVideo, VideoFrame, mf_init_thread};
 use crate::mov::read_video_track;
+use crate::platform::{DeviceHandle, NativeVideo, VideoFrame, init_thread};
 use anyhow::{Result, anyhow, bail};
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -16,7 +17,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
-use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
+#[cfg(windows)]
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+#[cfg(windows)]
 use windows::Win32::Media::MediaFoundation::IMFSample;
 
 /// Largest still-image side; bigger photos are scaled down on load.
@@ -29,7 +32,10 @@ const NO_REQUEST: u64 = u64::MAX;
 pub enum DecoderKind {
     Hap,
     Image,
+    /// The Windows system decoder.
     MediaFoundation,
+    /// The macOS system decoder (VideoToolbox underneath).
+    AvFoundation,
     Ffmpeg,
     /// Sound only (MP3, WAV, ...): nothing to show.
     Audio,
@@ -44,7 +50,7 @@ pub struct ClipInfo {
     pub height: u32,
     pub fps: f64,
     pub frame_count: Option<u64>,
-    /// YUV matrix of NV12 GPU frames (Media Foundation only).
+    /// YUV matrix of NV12 GPU frames (system decoder only).
     pub bt709: bool,
     /// Seconds; 0 for stills.
     pub duration: f64,
@@ -56,7 +62,12 @@ pub struct ClipInfo {
 
 pub enum FrameData {
     Bc { format: HapFormat, data: Vec<u8> },
+    /// NV12 in a decoder-owned D3D11 texture (array slice `subresource`); keep `sample` alive until copied.
+    #[cfg(windows)]
     Gpu { texture: ID3D11Texture2D, subresource: u32, sample: IMFSample },
+    /// NV12 planes on the wgpu device; keep the frame alive until the GPU work that samples it is done.
+    #[cfg(target_os = "macos")]
+    Gpu { frame: crate::avf::GpuFrame },
     Bgra { data: Vec<u8> },
 }
 
@@ -73,8 +84,10 @@ pub enum Msg {
 }
 
 // SAFETY: D3D11 (multithread-protected device) and Media Foundation objects are free-threaded.
+#[cfg(windows)]
 unsafe impl Send for Msg {}
-struct SendDevice(Option<ID3D11Device>);
+struct SendDevice(Option<DeviceHandle>);
+#[cfg(windows)]
 unsafe impl Send for SendDevice {}
 
 struct Request {
@@ -111,14 +124,20 @@ impl Drop for ClipPlayer {
 enum Source {
     Hap(HapReader),
     Image(Option<(u32, u32, Vec<u8>)>),
-    Mf(MfVideo),
+    Native(NativeVideo),
     #[cfg(feature = "ffmpeg")]
     Ff(crate::ff::FfVideo),
     Anim(Box<crate::anim::AnimSource>),
     AudioOnly,
 }
 
-fn open_source(path: &Path, device: Option<&ID3D11Device>) -> Result<(Source, ClipInfo)> {
+/// What the system decoder reports itself as.
+#[cfg(windows)]
+const NATIVE_KIND: DecoderKind = DecoderKind::MediaFoundation;
+#[cfg(target_os = "macos")]
+const NATIVE_KIND: DecoderKind = DecoderKind::AvFoundation;
+
+fn open_source(path: &Path, device: Option<&DeviceHandle>) -> Result<(Source, ClipInfo)> {
     if crate::anim::is_anim(path) {
         let a = crate::anim::AnimSource::open(path)?;
         let info = ClipInfo {
@@ -167,12 +186,12 @@ fn open_source(path: &Path, device: Option<&ID3D11Device>) -> Result<(Source, Cl
             return Ok((Source::Hap(r), info));
         }
     }
-    // A device without video support (WARP, odd drivers) → retry with MF software decode.
-    let mf = MfVideo::open(path, device).or_else(|e| if device.is_some() { MfVideo::open(path, None) } else { Err(e) });
-    let mf_err = match mf {
+    // A device without video support (WARP, odd drivers) → retry with software decode.
+    let native = NativeVideo::open(path, device).or_else(|e| if device.is_some() { NativeVideo::open(path, None) } else { Err(e) });
+    let native_err = match native {
         Ok(v) => {
             let info = ClipInfo {
-                kind: DecoderKind::MediaFoundation,
+                kind: NATIVE_KIND,
                 width: v.width,
                 height: v.height,
                 fps: v.fps,
@@ -182,7 +201,7 @@ fn open_source(path: &Path, device: Option<&ID3D11Device>) -> Result<(Source, Cl
                 random_access: false,
                 has_audio: false,
             };
-            return Ok((Source::Mf(v), info));
+            return Ok((Source::Native(v), info));
         }
         Err(e) => e,
     };
@@ -216,11 +235,11 @@ fn open_source(path: &Path, device: Option<&ID3D11Device>) -> Result<(Source, Cl
         };
         return Ok((Source::Ff(v), info));
     }
-    bail!("no decoder for {}: {mf_err:#}", path.display())
+    bail!("no decoder for {}: {native_err:#}", path.display())
 }
 
 /// Opens `path` on its own decoder thread. `looping` only affects sequential sources.
-pub fn open_clip(path: &Path, device: Option<ID3D11Device>, looping: bool) -> Result<ClipPlayer> {
+pub fn open_clip(path: &Path, device: Option<DeviceHandle>, looping: bool) -> Result<ClipPlayer> {
     open_clip_at(path, device, looping, 0.0)
 }
 
@@ -242,12 +261,12 @@ impl StartAt {
 }
 
 /// Like [`open_clip`], sequential sources starting at `start` seconds.
-pub fn open_clip_at(path: &Path, device: Option<ID3D11Device>, looping: bool, start: f64) -> Result<ClipPlayer> {
+pub fn open_clip_at(path: &Path, device: Option<DeviceHandle>, looping: bool, start: f64) -> Result<ClipPlayer> {
     open_clip_from(path, device, looping, StartAt::Secs(start))
 }
 
 /// Like [`open_clip`], sequential sources starting at `start`.
-pub fn open_clip_from(path: &Path, device: Option<ID3D11Device>, looping: bool, start: StartAt) -> Result<ClipPlayer> {
+pub fn open_clip_from(path: &Path, device: Option<DeviceHandle>, looping: bool, start: StartAt) -> Result<ClipPlayer> {
     let (info_tx, info_rx) = sync_channel::<Result<ClipInfo>>(1);
     // Small on purpose: the MF surface pool is small, holding more GPU samples stalls the decoder.
     let (tx, frames) = sync_channel(3);
@@ -293,8 +312,8 @@ impl Ctx<'_> {
     }
 }
 
-fn decode_loop(path: &Path, device: Option<&ID3D11Device>, ctx: &Ctx) -> Result<()> {
-    mf_init_thread()?;
+fn decode_loop(path: &Path, device: Option<&DeviceHandle>, ctx: &Ctx) -> Result<()> {
+    init_thread()?;
     let (source, mut info) = open_source(path, device)?;
     if info.kind != DecoderKind::Image && info.kind != DecoderKind::Audio {
         info.has_audio = crate::audio::has_audio(path);
@@ -319,7 +338,7 @@ fn decode_loop(path: &Path, device: Option<&ID3D11Device>, ctx: &Ctx) -> Result<
             }
             Ok(())
         }
-        Source::Mf(mut v) => {
+        Source::Native(mut v) => {
             let start = ctx.start.secs(info.duration);
             if start > 0.0 {
                 v.seek(start)?;
@@ -383,18 +402,21 @@ trait Sequential {
     fn catch_up(&mut self, _index: u64) {}
 }
 
-impl Sequential for MfVideo {
+impl Sequential for NativeVideo {
     fn next(&mut self) -> Result<Option<(FrameData, f64)>> {
         Ok(self.next_frame()?.map(|(f, pts)| {
             let data = match f {
+                #[cfg(windows)]
                 VideoFrame::Gpu { texture, subresource, sample } => FrameData::Gpu { texture, subresource, sample },
+                #[cfg(target_os = "macos")]
+                VideoFrame::Gpu(frame) => FrameData::Gpu { frame },
                 VideoFrame::Cpu { data } => FrameData::Bgra { data },
             };
             (data, pts)
         }))
     }
     fn rewind(&mut self) -> Result<()> {
-        MfVideo::rewind(self)
+        NativeVideo::rewind(self)
     }
 }
 
