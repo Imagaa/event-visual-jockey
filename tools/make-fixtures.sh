@@ -17,3 +17,14 @@ ffmpeg -y -v error -f lavfi -i color=c=red:s=64x36 -frames:v 1 "$out/red_64x36.p
 ffmpeg -y -v error -f lavfi -i color=c=blue:s=36x64 -frames:v 1 -q:v 2 "$out/blue_36x64.jpg"
 ffmpeg -y -v error -f lavfi -i "sine=frequency=440:sample_rate=44100:duration=1" -c:a libmp3lame -b:a 128k "$out/tone_44k_mono.mp3"
 ffmpeg -y -v error -f lavfi -i testsrc2=size=320x240:rate=30 -f lavfi -i "sine=frequency=880:sample_rate=48000:duration=1" -ac 2 -frames:v 30 -c:v h264_mf -pix_fmt nv12 -c:a aac -shortest "$out/av_320x240.mp4"
+
+# --- M2 (macOS media) fixtures; any recent ffmpeg (made with a GPL dev build on the Mac, never bundled) ---
+# Images: EXIF orientation quadrants, 16-bit / gray PNG, WebP, CMYK JPEG.
+ffmpeg -y -v error -f lavfi -i color=red:s=16x8 -f lavfi -i color=blue:s=16x8 -f lavfi -i color=lime:s=16x8 -f lavfi -i color=white:s=16x8 \
+  -filter_complex "[0][1]hstack[t];[2][3]hstack[b];[t][b]vstack,format=yuvj444p" -frames:v 1 -q:v 1 "$out/quad_32x16.jpg"
+ffmpeg -y -v error -f lavfi -i "color=c=0xFF8000:s=8x4,format=rgba,colorchannelmixer=aa=0.5" -frames:v 1 -pix_fmt rgba64be "$out/rgba16_8x4.png"
+ffmpeg -y -v error -f lavfi -i "color=c=0x808080:s=8x4,format=rgba,colorchannelmixer=aa=0.25" -frames:v 1 -pix_fmt ya8 "$out/graya_8x4.png"
+ffmpeg -y -v error -f lavfi -i "color=c=0x404040:s=8x4" -frames:v 1 -pix_fmt gray16be "$out/gray16_8x4.png"
+ffmpeg -y -v error -f lavfi -i "color=c=0x00FF00:s=8x4" -frames:v 1 -c:v libwebp -lossless 1 "$out/green_8x4.webp"
+# cmyk_16x8.jpg: a red 16x8 PNG through macOS `sips -s format jpeg -m ".../Generic CMYK Profile.icc"`, then its
+# APP2 (ICC profile, 55 KB) segments removed; Adobe APP14 kept.
