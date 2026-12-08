@@ -40,7 +40,7 @@ pub fn load_image(path: &Path, max_side: u32) -> Result<(u32, u32, Vec<u8>)> {
     };
     let (w, h) = rgba.dimensions();
     let mut px = rgba.into_raw();
-    for p in px.chunks_exact_mut(4) {
+    for p in px.as_chunks_mut::<4>().0 {
         p.swap(0, 2);
     }
     Ok((w, h, px))

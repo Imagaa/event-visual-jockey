@@ -147,10 +147,23 @@ Pengganti `evj-render` (Direct3D 11) di atas wgpu: Metal di Mac, DirectX 12 di W
 |---|---|---|
 | Device (Metal / DX12, BC wajib, daftar adapter, device lost) | ✅ | `destroy()` → `lost()` true tanpa panic; DX12 belum dijalankan |
 | Tekstur HAP BC1/BC3 (padding + `uv_scale`), RGBA, NV12 dua plane, readback | ✅ | ukuran 0 / di atas batas GPU / data kurang → `Err`, bukan panic; baris tidak kelipatan 256 byte |
-| Staging ring HAP (5 slot, rekomendasi M0) | ✅ | upload tanpa `write_texture` di render thread; A/B ulang di bench M3 |
+| Staging ring HAP (5 slot, rekomendasi M0) | ✅ | M2: dipisah producer (thread decoder) / consumer (render thread): frame ditulis langsung ke slot dengan pitch 256 byte, render thread hanya merekam 1 copy per frame (tanpa memcpy, tanpa `write_texture`); A/B ulang di bench M3 |
 | Blit RGBA / HAP Q (YCoCg) / NV12 BT.709 & 601 + blend tetap Alpha/Screen/Multiply | ✅ | viewport di luar target dipotong (fit mode fill) |
 | Compositor 10 blend mode | ✅ | sama dengan referensi CPU ±2; 8 layer dalam satu encoder |
 | Efek & transisi bawaan di WGSL (19 + 12) + library hot-reload `.wgsl` | ✅ | metadata identik dengan `.hlsl`; 50 golden image Metal; error shader pengguna = `Err` dengan nomor baris file |
 | Output surface (Fifo, Lost/Outdated → configure ulang) | 🟡 | diuji pada `CAMetalLayer` tanpa jendela; jendela sungguhan, monitor dicabut: M3 |
 | Timer GPU (timestamp query) | 🟡 | opsional; Iris Plus 640 tidak punya timestamp → tidak aktif; jalur timestamp belum pernah jalan |
 | Paritas HLSL ↔ WGSL | ⏳ | `cargo test -p evj-gpu --test parity_windows -- --ignored` (D3D11 WARP vs DX12 WARP) saat uji Windows akhir |
+
+## Media di Mac (`crates/evj-media` + `evj-audio`, M2 versi Mac, sejak 2026-12)
+
+`evj-media` dan `evj-audio` ter-build dan lulus test di macOS. Antarmuka yang dipakai engine/app sama di kedua OS (`ClipPlayer`/`open_clip*`, `FrameData`, `AudioDecoder`, `load_image`, `convert_to_hap`); yang berbeda per OS hanya `DeviceHandle` (D3D11 device / `Arc<evj_gpu::Gpu>`) dan isi `FrameData::Gpu`. Engine dan app belum memakainya di Mac (M3). Jalur Windows (Media Foundation, frame D3D11, audio MF, `ffmpeg.exe`) tidak berubah, **kecuali gambar** (lihat baris Gambar). Bukti: `cargo test -p evj-media -p evj-audio -p evj-gpu -p evj-core` di MacBook Intel (Iris Plus 640, macOS 13.7), `cargo test -p evj-media --features ffmpeg` dengan FFmpeg buatan sendiri, `cargo build -p evj-media -p evj-audio --target aarch64-apple-darwin` (juga dengan fitur `ffmpeg`), `cargo check --target x86_64-pc-windows-msvc --workspace --tests`, clippy tanpa peringatan baru (Mac + target Windows).
+
+| Bagian | Status | Catatan |
+|---|---|---|
+| Video AVFoundation/VideoToolbox → tekstur `evj-gpu` tanpa copy CPU (NV12, BT.601/709) | ✅ | H.264, HEVC 10-bit (jadi NV12 8-bit), ProRes 422; frame menahan IOSurface sampai dilepas; tanpa device / video beralpha (ProRes 4444) → BGRA CPU; file rusak / terpotong → `Err`, exception Objective-C ditangkap; 100× seek tanpa reader bocor |
+| Audio AVFoundation (stereo f32 pada rate perangkat) | ✅ | MP3/AAC/M4A/audio di MP4; mono 22,05 kHz dan 5.1 48 kHz → stereo 48 kHz; suara paket slide mulai terlambat seperti di Windows; CoreAudio lewat cpal: test `evj-audio` jalan dengan speaker MacBook |
+| `ClipPlayer` di Mac (HAP, gambar, AVFoundation, audio saja, paket slide, FFmpeg) | ✅ | HAP dengan device: frame langsung ke slot staging (`FrameData::Staged` + `ClipPlayer::staging`); dua layer pada file yang sama independen; file dihapus saat diputar → frame atau `Err`, tanpa crash |
+| Gambar lewat crate `image` (kedua OS) | ✅ | PNG/JPEG/BMP/GIF/TIFF/WebP; orientasi EXIF 1–8 (termasuk cermin 2/4/5/7 yang dulu diabaikan WIC); PNG 16-bit / gray+alpha; JPEG CMYK. **Windows: perlu diuji ulang** (B3, B3b di checklist) |
+| FFmpeg LGPL universal (x86_64 + arm64, macOS 12+) | ✅ | `tools/build-ffmpeg-macos.sh` (FFmpeg 8.1.4 + snappy, ±11 menit, 41 MB) → `third_party/ffmpeg-macos`; fallback DNxHR dan Convert to HAP lulus di Mac; cara membundel di [RELEASING](RELEASING.md#ffmpeg-for-macos-lgpl-universal). Tanpa nasm: decode FFmpeg di Mac Intel lebih lambat |
+| Apple Silicon | ⏳ | build `aarch64-apple-darwin` (termasuk link ke FFmpeg universal) lulus; belum pernah dijalankan |

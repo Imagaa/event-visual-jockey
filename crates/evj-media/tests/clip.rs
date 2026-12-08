@@ -287,18 +287,14 @@ fn anim_package_with_video_plays_on_mac() {
     let p = open_clip(&pkg, device(), false).unwrap();
     assert_eq!(p.info.kind, DecoderKind::Slides);
     let (mut before, mut during) = (None, None);
-    loop {
-        match p.frames.recv_timeout(Duration::from_secs(10)).expect("frame in time").expect("decode ok") {
-            Msg::Frame(f) => {
-                let FrameData::Bgra { data } = f.data else { panic!("slides are CPU frames") };
-                assert_eq!(data.len(), 320 * 240 * 4);
-                if f.pts < 0.15 && before.is_none() {
-                    before = Some(data);
-                } else if f.pts > 0.5 && during.is_none() {
-                    during = Some(data);
-                }
-            }
-            Msg::End => break,
+    // Frames until the package ends.
+    while let Msg::Frame(f) = p.frames.recv_timeout(Duration::from_secs(10)).expect("frame in time").expect("decode ok") {
+        let FrameData::Bgra { data } = f.data else { panic!("slides are CPU frames") };
+        assert_eq!(data.len(), 320 * 240 * 4);
+        if f.pts < 0.15 && before.is_none() {
+            before = Some(data);
+        } else if f.pts > 0.5 && during.is_none() {
+            during = Some(data);
         }
     }
     let (before, during) = (before.unwrap(), during.unwrap());

@@ -81,6 +81,8 @@ pub struct Frame {
     pub data: FrameData,
 }
 
+// macOS: a GPU frame holds two wgpu textures by value; one move per frame, not worth a box.
+#[cfg_attr(target_os = "macos", allow(clippy::large_enum_variant))]
 pub enum Msg {
     Frame(Frame),
     /// A non-looping sequential clip reached its end.
@@ -129,6 +131,8 @@ impl Drop for ClipPlayer {
     }
 }
 
+// One per decoder thread, never moved after opening.
+#[cfg_attr(target_os = "macos", allow(clippy::large_enum_variant))]
 enum Source {
     Hap(HapReader),
     Image(Option<(u32, u32, Vec<u8>)>),

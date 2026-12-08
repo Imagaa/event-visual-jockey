@@ -18,7 +18,8 @@ Siapkan folder media acara (mis. `Materi Event Juwangi`), minimal 1 PPTX, 1 PDF,
 - [ ] B0 Buka EVJ tanpa file → Welcome screen tampil (New show / Open show / Recent shows). Setelah Save, show muncul di Recent dan File → Open Recent.
 - [ ] B1b 1 klik sebuah clip → tampil di **PREVIEW** (hijau) tetapi tidak di PROGRAM / output; TAKE ▶ atau Enter menayangkannya; double-click langsung ke PROGRAM.
 - [ ] B2 Klik video 4K H.264 → main mulus, fps di bar atas ≥ 59.
-- [ ] B3 Foto portrait dari HP tampil tegak (rotasi EXIF).
+- [ ] B3 Foto portrait dari HP tampil tegak (rotasi EXIF). *Uji ulang di Windows: gambar kini dibaca crate `image`, bukan WIC (v0.3).*
+- [ ] B3b (v0.3, gambar lewat crate `image`) Foto selfie/cermin (orientasi EXIF 2/4/5/7) tampil seperti di Photos; PNG 16-bit dan PNG abu-abu transparan tampil dengan warna & transparansi benar; foto besar (24 MP+) dan JPEG CMYK (dari percetakan) terbuka tanpa error; GIF/TIFF/WebP terbuka. Thumbnail grid sama dengan tampilan output.
 - [ ] B4 File rusak / bukan media (mis. `.txt` diganti nama `.mp4`) → slot merah + pesan error; aplikasi tetap jalan.
 - [ ] B5 Klik kanan video → Convert to HAP → progres di status bar → slot memakai `.hap.mov`; Speed negatif, PingPong, In/out bisa dipakai.
 - [ ] B6 Double-click header Scene mengganti semua layer; ✖ mengosongkan layer.
