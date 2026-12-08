@@ -75,7 +75,24 @@ pub fn track_state(tr: &Track, t: f64, anchor: [f64; 4], size: (f64, f64)) -> La
         });
     }
     let (mut fade, mut alpha, mut dx, mut dy, mut sx, mut sy, mut clip) = (None, None, None, None, None, None, None);
+    // The newest effect that has begun: behaviours that had already finished before it are
+    // history (an exit's held "gone" state must not outlive a later entrance of another kind).
+    let newest = tr
+        .behaviors
+        .iter()
+        .filter_map(|b| match b {
+            Beh::Set { at, .. } => Some(*at),
+            Beh::Fade { timing, .. } | Beh::Wipe { timing, .. } | Beh::Anim { timing, .. } | Beh::Scale { timing, .. } => Some(timing.t0),
+        })
+        .filter(|start| *start <= t)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let history = |timing: &super::timing::Timing| timing.end() < newest - 1e-6;
     for b in &tr.behaviors {
+        if let Beh::Fade { timing, .. } | Beh::Wipe { timing, .. } | Beh::Anim { timing, .. } | Beh::Scale { timing, .. } = b
+            && history(timing)
+        {
+            continue;
+        }
         match b {
             Beh::Set { at, visible } => {
                 if t >= *at {
@@ -461,6 +478,41 @@ mod tests {
         };
         let s = track_state(&zoom, 0.5, anchor, (200.0, 100.0));
         assert!((s.opacity - 0.5).abs() < 1e-6 && (s.sx - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_different_entrance_after_an_exit_shows_the_object_again() {
+        let anchor = [80.0, 40.0, 40.0, 20.0];
+        // Fade out at 2–3 s, then Appear at 5 s.
+        let tr = Track {
+            initially_visible: true,
+            behaviors: vec![Beh::Fade { timing: timing(2.0, 1.0), entering: false }, Beh::Set { at: 2.999, visible: false }, Beh::Set { at: 5.0, visible: true }],
+        };
+        let s = track_state(&tr, 6.0, anchor, (200.0, 100.0));
+        assert!(s.visible && s.opacity == 1.0, "Appear after Fade Out: {}", s.opacity);
+        // Fly out to the right, then Fade in at 5–6 s: back in place, fading.
+        let tr = Track {
+            initially_visible: true,
+            behaviors: vec![
+                Beh::Anim { timing: timing(1.0, 1.0), attr: Attr::X, keys: vec![(0.0, 0.5), (1.0, 1.6)] },
+                Beh::Set { at: 2.0, visible: false },
+                Beh::Set { at: 5.0, visible: true },
+                Beh::Fade { timing: timing(5.0, 1.0), entering: true },
+            ],
+        };
+        let s = track_state(&tr, 5.5, anchor, (200.0, 100.0));
+        assert!(s.visible && (s.opacity - 0.5).abs() < 1e-6 && s.dx == 0.0, "Fade In after Fly Out: {} {}", s.opacity, s.dx);
+        // An entrance still in progress is not cut by a later one on the same object.
+        let tr = Track {
+            initially_visible: false,
+            behaviors: vec![
+                Beh::Set { at: 0.0, visible: true },
+                Beh::Anim { timing: timing(0.0, 2.0), attr: Attr::X, keys: vec![(0.0, -0.5), (1.0, 0.5)] },
+                Beh::Fade { timing: timing(1.0, 0.5), entering: true },
+            ],
+        };
+        let s = track_state(&tr, 1.25, anchor, (200.0, 100.0));
+        assert!(s.dx < 0.0 && (s.opacity - 0.5).abs() < 1e-6, "{} {}", s.dx, s.opacity);
     }
 
     fn solid(w: u32, h: u32, c: sk::Color) -> Pixmap {

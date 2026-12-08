@@ -138,8 +138,9 @@ impl Active {
     pub fn audible(&self) -> bool {
         // Replace: the attached audio takes the clip's own sound's place.
         let replaced = self.clip.attached.as_ref().is_some_and(|x| !x.mix && !x.path.as_os_str().is_empty());
-        // A slide paused at a click before its end: the voice (which cannot pause) waits.
-        let no_pause_ahead = self.pause_at.is_none_or(|p| p >= self.player.info.duration - 0.05);
+        // An EVJ slide package paused at a click before its end: its voice (which cannot pause)
+        // waits for the last step. PowerPoint's recorded videos keep their old rule (slide_clip).
+        let no_pause_ahead = self.player.info.kind != DecoderKind::Slides || self.pause_at.is_none_or(|p| p >= self.player.info.duration - 0.05);
         !replaced && no_pause_ahead && self.player.info.has_audio && self.clip.audio && (self.clip.speed - 1.0).abs() < 1e-6 && self.clip.bpm_beats.is_none() && self.clip.mode != PlayMode::PingPong
     }
 

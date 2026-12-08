@@ -427,8 +427,10 @@ fn sequential_loop(s: &mut impl Sequential, info: &ClipInfo, ctx: &Ctx) -> Resul
     let frame_dur = 1.0 / info.fps;
     let (mut index, mut loop_offset, mut last_pts) = (0u64, 0.0, 0.0);
     while ctx.running() {
+        // Catch-up is for clips played once (slides): a looping clip's clock keeps growing past
+        // the end, and jumping there after every rewind would never send a frame again.
         let want = ctx.request.index.load(Ordering::Relaxed);
-        if want != NO_REQUEST {
+        if want != NO_REQUEST && !ctx.looping {
             s.catch_up(want);
         }
         match s.next()? {

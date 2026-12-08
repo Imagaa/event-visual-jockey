@@ -102,6 +102,16 @@ impl<V: Clone> Lru<V> {
     }
 }
 
+/// Target size when a raster is worth reducing for slides that need at most `max` pixels on
+/// the long side (None = keep it as decoded).
+pub fn reduce_to(w: u32, h: u32, max: u32) -> Option<(u32, u32)> {
+    // Below 1.5× the needed size, resizing costs more time than the memory it saves.
+    if max == 0 || (w.max(h) as u64) * 2 <= max as u64 * 3 {
+        return None;
+    }
+    Some(fit_side(w, h, max))
+}
+
 /// Size after fitting the longest side into `max` (0 = no limit), keeping the aspect.
 pub fn fit_side(w: u32, h: u32, max: u32) -> (u32, u32) {
     if max == 0 || w.max(h) <= max {
@@ -152,8 +162,11 @@ fn decode_raster(bytes: &[u8], max_side: u32) -> Option<image::RgbaImage> {
     limits.max_alloc = Some(MAX_ALLOC);
     r.limits(limits);
     let img = r.decode().ok()?;
-    let (w, h) = fit_side(img.width(), img.height(), max_side);
-    let img = if (w, h) == (img.width(), img.height()) { img } else { img.resize_exact(w, h, image::imageops::FilterType::Triangle) };
+    let img = match reduce_to(img.width(), img.height(), max_side) {
+        // Integer area averaging: much faster than a filtered resize at these ratios.
+        Some((w, h)) => img.thumbnail_exact(w, h),
+        None => img,
+    };
     Some(img.to_rgba8())
 }
 
@@ -384,6 +397,16 @@ mod tests {
         d.put("x", 1, 30);
         d.put("x", 2, 50);
         assert_eq!(d.bytes(), 50);
+    }
+
+    #[test]
+    fn photos_are_only_reduced_when_it_saves_a_lot() {
+        use super::reduce_to;
+        assert_eq!(reduce_to(4000, 3000, 3840), None, "12 MP for a 1080p deck: resizing costs more than it saves");
+        assert_eq!(reduce_to(6000, 4000, 3840), Some((3840, 2560)));
+        assert_eq!(reduce_to(8000, 6000, 2048), Some((2048, 1536)));
+        assert_eq!(reduce_to(1000, 800, 3840), None);
+        assert_eq!(reduce_to(9000, 9000, 0), None, "0 = no limit");
     }
 
     #[test]
