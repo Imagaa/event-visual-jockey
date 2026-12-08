@@ -79,7 +79,6 @@ struct Output {
     last_present: Option<Instant>,
     refresh_ms: f64,
     lost: u64,
-    skip: bool,
 }
 
 struct Control {
@@ -201,7 +200,7 @@ impl App {
             let config = self.surface_config(&surface, &window, prefer);
             surface.configure(&self.gpu.device, &config);
             let refresh_ms = window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map_or(1000.0 / 60.0, |mhz| 1_000_000.0 / mhz as f64);
-            self.outputs.push(Output { surface, config, window, stats: FrameStats::default(), last_present: None, refresh_ms, lost: 0, skip: false });
+            self.outputs.push(Output { surface, config, window, stats: FrameStats::default(), last_present: None, refresh_ms, lost: 0 });
         }
         if self.opts.no_ui {
             return Ok(());
@@ -346,12 +345,13 @@ impl App {
             tex.present();
             let o = &mut self.outputs[i];
             let now = Instant::now();
+            // The interval that ends now contains this iteration's GPU-sampling wait: leave it out
+            // (the next one is a normal frame and counts).
             if let Some(prev) = o.last_present.replace(now)
-                && !o.skip
+                && !sample_gpu
             {
                 o.stats.record((now - prev).as_secs_f64() * 1000.0, o.refresh_ms);
             }
-            o.skip = sample_gpu;
             if suboptimal {
                 reconfigure(&self.gpu, o);
             }
