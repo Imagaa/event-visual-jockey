@@ -6,6 +6,9 @@ version.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+evj-core = { path = "../evj-core" }
 wgpu.workspace = true
+# The same naga wgpu uses: checks effect WGSL first, so errors carry the file's line numbers.
+naga = { version = "29", features = ["wgsl-in"] }
 pollster = "0.4"
 bytemuck = "1"

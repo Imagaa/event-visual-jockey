@@ -6,6 +6,7 @@
 //! encoder was submitted.
 mod blit;
 mod compositor;
+mod fx;
 mod gpu;
 mod pipeline;
 mod staging;
@@ -14,6 +15,7 @@ mod uniforms;
 
 pub use blit::{Blitter, Shade};
 pub use compositor::{Compositor, fit_rect};
+pub use fx::{FxParams, FxProgram, FxRunner};
 pub use gpu::{Gpu, GpuOptions, display_adapters};
 pub use pipeline::FixedBlend;
 pub use staging::{DEFAULT_SLOTS, StagingRing};
