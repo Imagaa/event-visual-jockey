@@ -1,0 +1,10 @@
+[package]
+name = "evj-gpu"
+description = "EVJ's graphics engine on wgpu (Metal on macOS, DX12 on Windows): textures, blits, compositor, WGSL effects"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+wgpu.workspace = true
+pollster = "0.4"

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/evj-core", "crates/evj-pptx", "crates/evj-media", "crates/evj-render", "crates/evj-audio", "crates/evj-present", "crates/evj-engine", "crates/evj-app"]
+members = ["crates/evj-core", "crates/evj-pptx", "crates/evj-media", "crates/evj-render", "crates/evj-gpu", "crates/evj-audio", "crates/evj-present", "crates/evj-engine", "crates/evj-app"]
 
 [workspace.package]
 edition = "2024"
@@ -10,3 +10,5 @@ version = "0.2.0"
 anyhow = "1"
 windows = "0.62.2"
 snap = "1.1"
+# Metal on macOS, DX12 on Windows; WGSL shaders only.
+wgpu = { version = "29", default-features = false, features = ["std", "parking_lot", "metal", "dx12", "wgsl"] }
