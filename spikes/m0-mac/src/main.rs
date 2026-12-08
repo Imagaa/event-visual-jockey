@@ -1,5 +1,12 @@
 //! M0 spike: EVJ on wgpu/Metal. See README.md.
+mod blit;
 mod gpu;
+mod hap_tex;
+// EVJ's pure-Rust MOV / HAP readers, shared with the Windows build (`crate::mov` is what hap.rs imports).
+#[path = "../../../crates/evj-media/src/hap.rs"]
+mod hap;
+#[path = "../../../crates/evj-media/src/mov.rs"]
+mod mov;
 
 use anyhow::{Result, bail};
 use gpu::Gpu;
