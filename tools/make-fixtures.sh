@@ -28,3 +28,7 @@ ffmpeg -y -v error -f lavfi -i "color=c=0x404040:s=8x4" -frames:v 1 -pix_fmt gra
 ffmpeg -y -v error -f lavfi -i "color=c=0x00FF00:s=8x4" -frames:v 1 -c:v libwebp -lossless 1 "$out/green_8x4.webp"
 # cmyk_16x8.jpg: a red 16x8 PNG through macOS `sips -s format jpeg -m ".../Generic CMYK Profile.icc"`, then its
 # APP2 (ICC profile, 55 KB) segments removed; Adobe APP14 kept.
+# Video the macOS decoder must cope with: HEVC Main 10, ProRes 4444 with alpha (left half opaque).
+ffmpeg -y -v error -f lavfi -i testsrc2=size=64x64:rate=30 -frames:v 10 -c:v libx265 -x265-params log-level=error -pix_fmt yuv420p10le -tag:v hvc1 "$out/hevc10_64x64.mp4"
+ffmpeg -y -v error -f lavfi -i "testsrc2=size=64x48:rate=30,format=yuva444p10le,geq=lum=lum(X\,Y):cb=cb(X\,Y):cr=cr(X\,Y):a=if(lt(X\,32)\,1023\,0)" \
+  -frames:v 3 -c:v prores_ks -profile:v 4444 -pix_fmt yuva444p10le "$out/prores4444a_64x48.mov"
