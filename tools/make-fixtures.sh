@@ -32,3 +32,7 @@ ffmpeg -y -v error -f lavfi -i "color=c=0x00FF00:s=8x4" -frames:v 1 -c:v libwebp
 ffmpeg -y -v error -f lavfi -i testsrc2=size=64x64:rate=30 -frames:v 10 -c:v libx265 -x265-params log-level=error -pix_fmt yuv420p10le -tag:v hvc1 "$out/hevc10_64x64.mp4"
 ffmpeg -y -v error -f lavfi -i "testsrc2=size=64x48:rate=30,format=yuva444p10le,geq=lum=lum(X\,Y):cb=cb(X\,Y):cr=cr(X\,Y):a=if(lt(X\,32)\,1023\,0)" \
   -frames:v 3 -c:v prores_ks -profile:v 4444 -pix_fmt yuva444p10le "$out/prores4444a_64x48.mov"
+# Audio layouts the decoders must turn into stereo at the device rate: mono 22.05 kHz, 5.1 48 kHz.
+ffmpeg -y -v error -f lavfi -i "sine=frequency=330:sample_rate=22050:duration=1" -ac 1 -c:a aac -b:a 32k "$out/tone_22k_mono.m4a"
+ffmpeg -y -v error $(for f in 220 330 440 60 550 660; do printf -- '-f lavfi -i sine=frequency=%s:sample_rate=48000:duration=1 ' $f; done) \
+  -filter_complex "[0][1][2][3][4][5]join=inputs=6:channel_layout=5.1[a]" -map "[a]" -c:a aac -b:a 96k "$out/tone_48k_51.m4a"
