@@ -863,6 +863,7 @@ name = "evj-gpu"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "bytemuck",
  "pollster",
  "wgpu",
 ]
