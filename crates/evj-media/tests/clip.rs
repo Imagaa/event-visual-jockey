@@ -2,6 +2,12 @@ use evj_media::{ClipPlayer, DecoderKind, Frame, FrameData, Msg, open_clip};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// What the system decoder reports itself as.
+#[cfg(windows)]
+const NATIVE: DecoderKind = DecoderKind::MediaFoundation;
+#[cfg(target_os = "macos")]
+const NATIVE: DecoderKind = DecoderKind::AvFoundation;
+
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
 }
@@ -57,7 +63,7 @@ fn image_is_a_single_still_frame() {
 #[test]
 fn h264_is_sequential_with_duration_and_loops() {
     let p = open_clip(&fixture("h264_320x240.mp4"), None, true).unwrap();
-    assert_eq!(p.info.kind, DecoderKind::MediaFoundation);
+    assert_eq!(p.info.kind, NATIVE);
     assert!(!p.info.random_access);
     assert!((p.info.duration - 1.0).abs() < 0.05, "duration {}", p.info.duration);
     let mut last = -1.0;
@@ -94,7 +100,7 @@ fn dropping_player_stops_thread() {
     drop(p); // must return (thread joined) without hanging
 }
 
-#[cfg(feature = "ffmpeg")]
+#[cfg(all(windows, feature = "ffmpeg"))]
 #[test]
 fn prores_falls_back_to_ffmpeg() {
     let p = open_clip(&fixture("prores_320x240.mov"), None, true).unwrap();
@@ -127,4 +133,177 @@ fn sequential_clip_can_start_at_a_fraction() {
     assert!(first.pts >= 0.4, "starts near the middle, got {}", first.pts);
     assert_eq!(StartAt::Fraction(0.25).secs(8.0), 2.0);
     assert_eq!(StartAt::Secs(3.0).secs(8.0), 3.0);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn prores_plays_through_avfoundation() {
+    let p = open_clip(&fixture("prores_320x240.mov"), None, true).unwrap();
+    assert_eq!(p.info.kind, DecoderKind::AvFoundation);
+    assert!(matches!(next_frame(&p).data, FrameData::Bgra { ref data } if data.len() == 320 * 240 * 4));
+}
+
+/// The device clips decode for: the GPU on macOS, none on Windows (no D3D11 device in these tests).
+#[cfg(target_os = "macos")]
+fn device() -> Option<evj_media::DeviceHandle> {
+    Some(std::sync::Arc::new(evj_gpu::Gpu::new(evj_gpu::GpuOptions::default()).expect("Metal device")))
+}
+#[cfg(windows)]
+fn device() -> Option<evj_media::DeviceHandle> {
+    None
+}
+
+#[test]
+fn two_players_on_one_file() {
+    // Two layers on the same file: independent decoders, same frames, no interference.
+    let dir = std::env::temp_dir().join(format!("evj-two-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("clip.mp4");
+    std::fs::copy(fixture("h264_320x240.mp4"), &file).unwrap();
+    let (a, b) = (open_clip(&file, device(), false).unwrap(), open_clip(&file, device(), false).unwrap());
+    let (mut pa, mut pb) = (Vec::new(), Vec::new());
+    for _ in 0..30 {
+        pa.push(next_frame(&a).pts);
+        pb.push(next_frame(&b).pts);
+    }
+    assert_eq!(pa, pb);
+    assert!(matches!(a.frames.recv_timeout(Duration::from_secs(5)).unwrap().unwrap(), Msg::End));
+    // The file goes away under a playing (looping) layer: frames or a clean error, never a crash.
+    let c = open_clip(&file, device(), true).unwrap();
+    next_frame(&c);
+    drop((a, b));
+    let _ = std::fs::remove_file(&file); // Windows refuses while the file is open: fine too
+    for _ in 0..60 {
+        match c.frames.recv_timeout(Duration::from_secs(5)) {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => {
+                eprintln!("deleted under the player: {e:#}");
+                break;
+            }
+            Err(_) => break,
+        }
+    }
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn h264_with_a_device_stays_on_the_gpu() {
+    let p = open_clip(&fixture("h264_320x240.mp4"), device(), false).unwrap();
+    assert_eq!(p.info.kind, DecoderKind::AvFoundation);
+    for _ in 0..30 {
+        let f = next_frame(&p);
+        let FrameData::Gpu { frame } = &f.data else { panic!("frame {} is not on the GPU", f.index) };
+        assert_eq!((frame.width, frame.height), (320, 240));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn staged_hap_frames_arrive_without_copies() {
+    // With a device, HAP frames are decoded on the decoder thread straight into staging slots;
+    // the render side only records a buffer → texture copy (no Vec, no write_texture).
+    use evj_gpu::{BcFormat, Texture};
+    use evj_media::hap::HapReader;
+    let gpu = device().unwrap();
+    let mut p = open_clip(&fixture("hap1_64x48_30f.mov"), Some(gpu.clone()), true).unwrap();
+    assert_eq!(p.info.kind, DecoderKind::Hap);
+    let mut consumer = p.staging.take().expect("a HAP clip with a device has a staging consumer");
+    let tex = Texture::new_bc(&gpu, BcFormat::Bc1, 64, 48).unwrap();
+    let mut reader = HapReader::open(&fixture("hap1_64x48_30f.mov")).unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut want = 0;
+    p.request(want, true);
+    while seen.len() < 20 {
+        let f = next_frame(&p);
+        let FrameData::Staged { slot, format } = f.data else { panic!("frame {} did not come through a staging slot", f.index) };
+        assert_eq!(format, evj_media::hap::HapFormat::Bc1);
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        consumer.copy(&mut enc, slot, &tex).unwrap();
+        gpu.queue.submit([enc.finish()]);
+        consumer.after_submit();
+        let mut expect = Vec::new();
+        reader.read_frame(f.index as usize, &mut expect).unwrap();
+        assert_eq!(read_bc1(&gpu, &tex), expect, "frame {}", f.index);
+        seen.insert(f.index);
+        if f.index == want {
+            want += 1;
+            p.request(want, true);
+        }
+    }
+}
+
+/// The BC1 blocks of a 64×48 texture (16 blocks of 8 bytes per row, 12 rows), read back tight.
+#[cfg(target_os = "macos")]
+fn read_bc1(g: &evj_gpu::Gpu, tex: &evj_gpu::Texture) -> Vec<u8> {
+    let buf = g.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 256 * 12,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = g.device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        tex.tex.as_image_copy(),
+        wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(12) } },
+        tex.tex.size(),
+    );
+    g.queue.submit([enc.finish()]);
+    buf.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+    g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let data = buf.slice(..).get_mapped_range();
+    data.chunks(256).flat_map(|r| r[..128].to_vec()).collect()
+}
+
+#[test]
+fn anim_package_with_video_plays_on_mac() {
+    // A slide package whose embedded video (decoded without a device, CPU frames) starts at 0.2 s.
+    use evj_pptx::anim::package::{LayerSpec, Manifest, VideoSpec, write};
+    let dir = std::env::temp_dir().join(format!("evj-anim-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(fixture("h264_320x240.mp4"), dir.join("clip.mp4")).unwrap();
+    let mut px = evj_pptx::tiny_skia::Pixmap::new(2, 2).unwrap();
+    px.fill(evj_pptx::tiny_skia::Color::from_rgba8(0, 0, 255, 255));
+    let m = Manifest {
+        format: evj_pptx::anim::package::FORMAT,
+        width: 320,
+        height: 240,
+        fps: 30.0,
+        duration: 1.0,
+        steps: vec![],
+        transition: None,
+        layers: vec![LayerSpec {
+            image: "bg.png".into(),
+            x: 0,
+            y: 0,
+            anchor: [0.0, 0.0, 320.0, 240.0],
+            tracks: vec![],
+            video: Some(VideoSpec { file: "clip.mp4".into(), start: 0.2, duration: 0.8, rect: [0.0, 0.0, 320.0, 240.0] }),
+        }],
+    };
+    let pkg = dir.join("slide.evjanim");
+    write(&pkg, &m, &[("bg.png".into(), evj_pptx::pngio::encode(&px, true).unwrap())]).unwrap();
+    let p = open_clip(&pkg, device(), false).unwrap();
+    assert_eq!(p.info.kind, DecoderKind::Slides);
+    let (mut before, mut during) = (None, None);
+    loop {
+        match p.frames.recv_timeout(Duration::from_secs(10)).expect("frame in time").expect("decode ok") {
+            Msg::Frame(f) => {
+                let FrameData::Bgra { data } = f.data else { panic!("slides are CPU frames") };
+                assert_eq!(data.len(), 320 * 240 * 4);
+                if f.pts < 0.15 && before.is_none() {
+                    before = Some(data);
+                } else if f.pts > 0.5 && during.is_none() {
+                    during = Some(data);
+                }
+            }
+            Msg::End => break,
+        }
+    }
+    let (before, during) = (before.unwrap(), during.unwrap());
+    // The video (testsrc2: many colours) covers the slide once it plays.
+    let colours = |d: &[u8]| d.chunks(4).map(|p| (p[0] / 32, p[1] / 32, p[2] / 32)).collect::<std::collections::HashSet<_>>().len();
+    assert!(colours(&during) > 8 && colours(&during) > colours(&before), "video not composited: {} colours before, {} during", colours(&before), colours(&during));
+    let _ = std::fs::remove_dir_all(&dir);
 }

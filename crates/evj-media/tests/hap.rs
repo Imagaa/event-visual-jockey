@@ -67,3 +67,20 @@ fn truncated_and_garbage_are_errors() {
 fn non_hap_file_is_rejected() {
     assert!(HapReader::open(&fixture("prores_320x240.mov")).is_err());
 }
+
+#[test]
+fn read_frame_into_matches_read_frame() {
+    // Decoding into a caller's buffer (staging slots) gives the same bytes, for every compressor.
+    for name in ["hap1_64x48.mov", "hap1_64x48_chunked.mov", "hap1_64x48_raw.mov", "hap5_64x48.mov", "hapq_64x48.mov"] {
+        let mut r = HapReader::open(&fixture(name)).unwrap();
+        for i in 0..r.track.samples.len() {
+            let mut want = Vec::new();
+            let fmt = r.read_frame(i, &mut want).unwrap();
+            let mut buf = vec![0xAA; want.len() + 64];
+            assert_eq!(r.read_frame_into(i, &mut buf).unwrap(), fmt, "{name} frame {i}");
+            assert_eq!(&buf[..want.len()], &want[..], "{name} frame {i}");
+            assert!(buf[want.len()..].iter().all(|b| *b == 0xAA), "{name}: nothing written past the frame");
+            assert!(r.read_frame_into(i, &mut vec![0; want.len() - 1]).is_err(), "{name}: a buffer one byte short is an error");
+        }
+    }
+}

@@ -48,34 +48,86 @@ fn section(buf: &[u8]) -> Result<(u8, &[u8], &[u8])> {
     Ok((buf[3], &buf[header..end], &buf[end..]))
 }
 
-pub fn decode_frame(frame: &[u8], out: &mut Vec<u8>) -> Result<HapFormat> {
-    let (kind, body, _) = section(frame)?;
-    let format = match kind & 0x0F {
+/// Where decoded bytes go: a growing `Vec`, or a fixed buffer filled from the start.
+trait Sink {
+    fn raw(&mut self, data: &[u8]) -> Result<()>;
+    fn snappy(&mut self, src: &[u8]) -> Result<()>;
+}
+
+impl Sink for Vec<u8> {
+    fn raw(&mut self, data: &[u8]) -> Result<()> {
+        self.extend_from_slice(data);
+        Ok(())
+    }
+    fn snappy(&mut self, src: &[u8]) -> Result<()> {
+        let n = snap::raw::decompress_len(src)?;
+        ensure!(self.len() + n <= MAX_FRAME, "HAP frame too large");
+        let start = self.len();
+        self.resize(start + n, 0);
+        snap::raw::Decoder::new().decompress(src, &mut self[start..])?;
+        Ok(())
+    }
+}
+
+/// A caller's buffer and how much of it is written.
+struct Fixed<'a> {
+    buf: &'a mut [u8],
+    len: usize,
+}
+
+impl Sink for Fixed<'_> {
+    fn raw(&mut self, data: &[u8]) -> Result<()> {
+        let end = self.len + data.len();
+        ensure!(end <= self.buf.len(), "HAP frame larger than its texture");
+        self.buf[self.len..end].copy_from_slice(data);
+        self.len = end;
+        Ok(())
+    }
+    fn snappy(&mut self, src: &[u8]) -> Result<()> {
+        let end = self.len + snap::raw::decompress_len(src)?;
+        ensure!(end <= self.buf.len(), "HAP frame larger than its texture");
+        snap::raw::Decoder::new().decompress(src, &mut self.buf[self.len..end])?;
+        self.len = end;
+        Ok(())
+    }
+}
+
+fn frame_format(kind: u8) -> Result<HapFormat> {
+    Ok(match kind & 0x0F {
         0xB => HapFormat::Bc1,
         0xE => HapFormat::Bc3,
         0xF => HapFormat::YCoCgBc3,
         other => bail!("unsupported HAP texture format 0x{other:X} (HAP Q Alpha, BC7 and BC6 are not supported yet)"),
-    };
-    out.clear();
+    })
+}
+
+fn decode_into(kind: u8, body: &[u8], out: &mut impl Sink) -> Result<()> {
     match kind >> 4 {
-        0xA => out.extend_from_slice(body),
-        0xB => snappy_into(body, out)?,
-        0xC => decode_chunks(body, out)?,
+        0xA => out.raw(body),
+        0xB => out.snappy(body),
+        0xC => decode_chunks(body, out),
         other => bail!("unknown HAP compressor 0x{other:X}"),
     }
+}
+
+pub fn decode_frame(frame: &[u8], out: &mut Vec<u8>) -> Result<HapFormat> {
+    let (kind, body, _) = section(frame)?;
+    let format = frame_format(kind)?;
+    out.clear();
+    decode_into(kind, body, out)?;
     Ok(format)
 }
 
-fn snappy_into(src: &[u8], out: &mut Vec<u8>) -> Result<()> {
-    let n = snap::raw::decompress_len(src)?;
-    ensure!(out.len() + n <= MAX_FRAME, "HAP frame too large");
-    let start = out.len();
-    out.resize(start + n, 0);
-    snap::raw::Decoder::new().decompress(src, &mut out[start..])?;
-    Ok(())
+/// Like [`decode_frame`], into the start of `out`: (format, bytes written).
+pub fn decode_frame_into(frame: &[u8], out: &mut [u8]) -> Result<(HapFormat, usize)> {
+    let (kind, body, _) = section(frame)?;
+    let format = frame_format(kind)?;
+    let mut sink = Fixed { buf: out, len: 0 };
+    decode_into(kind, body, &mut sink)?;
+    Ok((format, sink.len))
 }
 
-fn decode_chunks(body: &[u8], out: &mut Vec<u8>) -> Result<()> {
+fn decode_chunks(body: &[u8], out: &mut impl Sink) -> Result<()> {
     let (kind, mut instructions, data) = section(body)?;
     ensure!(kind == 0x01, "expected HAP decode instructions, got 0x{kind:X}");
     let (mut compressors, mut sizes, mut offsets) = (None, None, None);
@@ -104,8 +156,8 @@ fn decode_chunks(body: &[u8], out: &mut Vec<u8>) -> Result<()> {
         };
         let chunk = data.get(offset..offset + size).context("HAP chunk out of bounds")?;
         match comp {
-            0x0A => out.extend_from_slice(chunk),
-            0x0B => snappy_into(chunk, out)?,
+            0x0A => out.raw(chunk)?,
+            0x0B => out.snappy(chunk)?,
             c => bail!("unknown HAP chunk compressor 0x{c:X}"),
         }
         cursor = offset + size;
@@ -132,6 +184,17 @@ impl HapReader {
         let format = decode_frame(&self.packet, out).with_context(|| format!("HAP frame {index}"))?;
         let want = texture_len(format, self.track.width, self.track.height);
         ensure!(out.len() == want, "HAP frame {index}: {} bytes, expected {want}", out.len());
+        Ok(format)
+    }
+
+    /// Like [`Self::read_frame`], decompressing straight into `out` (no allocation): the frame's
+    /// [`texture_len`] bytes are written at its start. `out` must hold them.
+    pub fn read_frame_into(&mut self, index: usize, out: &mut [u8]) -> Result<HapFormat> {
+        let s = *self.track.samples.get(index).context("frame index out of range")?;
+        read_sample(&mut self.file, s, &mut self.packet)?;
+        let (format, n) = decode_frame_into(&self.packet, out).with_context(|| format!("HAP frame {index}"))?;
+        let want = texture_len(format, self.track.width, self.track.height);
+        ensure!(n == want, "HAP frame {index}: {n} bytes, expected {want}");
         Ok(format)
     }
 }

@@ -22,7 +22,7 @@ pub use fx::{FxParams, FxProgram, FxRunner};
 pub use gpu::{Gpu, GpuOptions, display_adapters};
 pub use library::{EffectInfo, Entry, Library, Source};
 pub use pipeline::FixedBlend;
-pub use staging::{DEFAULT_SLOTS, StagingRing};
+pub use staging::{DEFAULT_SLOTS, Staged, StagingConsumer, StagingProducer, StagingRing, StagingSlot, staging_pitch};
 pub use surface::{OutputSurface, Retry, acquire_policy};
 pub use texture::{BcFormat, RenderTarget, TARGET_FORMAT, Texture, read_rgba};
 pub use timer::GpuTimer;

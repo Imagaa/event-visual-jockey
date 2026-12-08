@@ -68,6 +68,10 @@ pub enum FrameData {
     /// NV12 planes on the wgpu device; keep the frame alive until the GPU work that samples it is done.
     #[cfg(target_os = "macos")]
     Gpu { frame: crate::avf::GpuFrame },
+    /// A HAP frame the decoder thread wrote straight into a staging slot (macOS, clip opened with
+    /// a device): record its upload with [`ClipPlayer::staging`]. Dropping it unused frees the slot.
+    #[cfg(target_os = "macos")]
+    Staged { slot: evj_gpu::Staged, format: HapFormat },
     Bgra { data: Vec<u8> },
 }
 
@@ -98,6 +102,10 @@ struct Request {
 pub struct ClipPlayer {
     pub info: ClipInfo,
     pub frames: Receiver<Result<Msg>>,
+    /// macOS, HAP opened with a device: the render-thread end of the staging ring the decoder
+    /// thread fills ([`FrameData::Staged`] frames are copied with it).
+    #[cfg(target_os = "macos")]
+    pub staging: Option<evj_gpu::StagingConsumer>,
     request: Arc<Request>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -267,7 +275,7 @@ pub fn open_clip_at(path: &Path, device: Option<DeviceHandle>, looping: bool, st
 
 /// Like [`open_clip`], sequential sources starting at `start`.
 pub fn open_clip_from(path: &Path, device: Option<DeviceHandle>, looping: bool, start: StartAt) -> Result<ClipPlayer> {
-    let (info_tx, info_rx) = sync_channel::<Result<ClipInfo>>(1);
+    let (info_tx, info_rx) = sync_channel::<Result<Opened>>(1);
     // Small on purpose: the MF surface pool is small, holding more GPU samples stalls the decoder.
     let (tx, frames) = sync_channel(3);
     let stop = Arc::new(AtomicBool::new(false));
@@ -286,12 +294,27 @@ pub fn open_clip_from(path: &Path, device: Option<DeviceHandle>, looping: bool, 
         let _ = info_tx.try_send(Err(anyhow!("{err:#}")));
         let _ = tx.send(Err(err));
     })?;
-    let info = info_rx.recv().map_err(|_| anyhow!("decoder thread exited"))??;
-    Ok(ClipPlayer { info, frames, request, stop, thread: Some(thread) })
+    let opened = info_rx.recv().map_err(|_| anyhow!("decoder thread exited"))??;
+    Ok(ClipPlayer {
+        info: opened.info,
+        frames,
+        #[cfg(target_os = "macos")]
+        staging: opened.staging,
+        request,
+        stop,
+        thread: Some(thread),
+    })
+}
+
+/// What the decoder thread reports once the file is open.
+struct Opened {
+    info: ClipInfo,
+    #[cfg(target_os = "macos")]
+    staging: Option<evj_gpu::StagingConsumer>,
 }
 
 struct Ctx<'a> {
-    info_tx: &'a SyncSender<Result<ClipInfo>>,
+    info_tx: &'a SyncSender<Result<Opened>>,
     tx: &'a SyncSender<Result<Msg>>,
     stop: &'a AtomicBool,
     request: &'a Request,
@@ -318,7 +341,19 @@ fn decode_loop(path: &Path, device: Option<&DeviceHandle>, ctx: &Ctx) -> Result<
     if info.kind != DecoderKind::Image && info.kind != DecoderKind::Audio {
         info.has_audio = crate::audio::has_audio(path);
     }
-    let _ = ctx.info_tx.send(Ok(info.clone()));
+    let mut hap_out = HapOut::Bytes;
+    #[cfg(target_os = "macos")]
+    let mut staging = None;
+    #[cfg(target_os = "macos")]
+    if let (Source::Hap(r), Some(gpu)) = (&source, device) {
+        let (out, consumer) = HapOut::staging(gpu, &r.track)?;
+        (hap_out, staging) = (out, Some(consumer));
+    }
+    let _ = ctx.info_tx.send(Ok(Opened {
+        info: info.clone(),
+        #[cfg(target_os = "macos")]
+        staging,
+    }));
     match source {
         Source::Image(mut img) => {
             if let Some((_, _, data)) = img.take() {
@@ -331,7 +366,7 @@ fn decode_loop(path: &Path, device: Option<&DeviceHandle>, ctx: &Ctx) -> Result<
             }
             Ok(())
         }
-        Source::Hap(mut r) => random_access_loop(&mut r, &info, ctx),
+        Source::Hap(mut r) => random_access_loop(&mut r, &mut hap_out, &info, ctx),
         Source::AudioOnly => {
             while ctx.running() {
                 std::thread::sleep(Duration::from_millis(20));
@@ -357,7 +392,80 @@ fn decode_loop(path: &Path, device: Option<&DeviceHandle>, ctx: &Ctx) -> Result<
     }
 }
 
-fn random_access_loop(r: &mut HapReader, info: &ClipInfo, ctx: &Ctx) -> Result<()> {
+/// How HAP frames leave the decoder thread.
+enum HapOut {
+    /// A `Vec` per frame ([`FrameData::Bc`]), uploaded by the render thread.
+    Bytes,
+    /// Written into staging slots at the upload pitch ([`FrameData::Staged`]).
+    #[cfg(target_os = "macos")]
+    Staging {
+        gpu: DeviceHandle,
+        producer: evj_gpu::StagingProducer,
+        /// Snappy reads back what it writes: decompress into ordinary memory, then stream it into
+        /// the (write-combined) slot once.
+        scratch: Vec<u8>,
+        row_bytes: usize,
+        pitch: u32,
+    },
+}
+
+impl HapOut {
+    /// A staging ring sized for `track`'s frames, split: the decoder keeps the producer.
+    #[cfg(target_os = "macos")]
+    fn staging(gpu: &DeviceHandle, track: &crate::mov::MovTrack) -> Result<(HapOut, evj_gpu::StagingConsumer)> {
+        let block = if &track.codec == b"Hap1" { HapFormat::Bc1 } else { HapFormat::Bc3 }.block_bytes();
+        let row_bytes = track.width.div_ceil(4) as usize * block;
+        let rows = track.height.div_ceil(4) as usize;
+        anyhow::ensure!(row_bytes > 0 && rows > 0, "HAP frame size {}×{}", track.width, track.height);
+        let pitch = evj_gpu::staging_pitch(row_bytes as u32);
+        let ring = evj_gpu::StagingRing::new(gpu, pitch as u64 * rows as u64, evj_gpu::DEFAULT_SLOTS);
+        let (producer, consumer) = ring.split();
+        let scratch = vec![0; row_bytes * rows];
+        Ok((HapOut::Staging { gpu: gpu.clone(), producer, scratch, row_bytes, pitch }, consumer))
+    }
+
+    /// Frame `index`, or None when the player stopped while waiting for a free slot.
+    #[cfg_attr(windows, allow(unused_variables))]
+    fn frame(&mut self, r: &mut HapReader, index: u64, ctx: &Ctx) -> Result<Option<FrameData>> {
+        match self {
+            HapOut::Bytes => {
+                let mut data = Vec::new(); // ponytail: per-frame allocation, pool buffers if it shows in profiles
+                let format = r.read_frame(index as usize, &mut data)?;
+                Ok(Some(FrameData::Bc { format, data }))
+            }
+            #[cfg(target_os = "macos")]
+            HapOut::Staging { gpu, producer, scratch, row_bytes, pitch } => {
+                let slot = loop {
+                    if gpu.lost() {
+                        break None;
+                    }
+                    if let Some(s) = producer.slot() {
+                        break Some(s);
+                    }
+                    // Every slot is with the render thread or the GPU.
+                    if !ctx.running() {
+                        return Ok(None);
+                    }
+                    ctx.idle();
+                };
+                let Some(mut slot) = slot else {
+                    // The device is gone (its buffers too): plain frames until the engine rebuilds.
+                    *self = HapOut::Bytes;
+                    return self.frame(r, index, ctx);
+                };
+                let format = r.read_frame_into(index as usize, scratch)?;
+                anyhow::ensure!(
+                    crate::hap::texture_len(format, r.track.width, r.track.height) == scratch.len(),
+                    "HAP frame {index}: {format:?} does not match the clip's codec"
+                );
+                let len = slot.write_rows(scratch, *row_bytes, *pitch as usize)?;
+                Ok(Some(FrameData::Staged { slot: producer.publish(slot, len, *pitch), format }))
+            }
+        }
+    }
+}
+
+fn random_access_loop(r: &mut HapReader, out: &mut HapOut, info: &ClipInfo, ctx: &Ctx) -> Result<()> {
     let n = info.frame_count.unwrap_or(1).max(1);
     let frame_dur = 1.0 / info.fps;
     let mut sent: VecDeque<u64> = VecDeque::new();
@@ -381,9 +489,8 @@ fn random_access_loop(r: &mut HapReader, info: &ClipInfo, ctx: &Ctx) -> Result<(
             ctx.idle();
             continue;
         };
-        let mut data = Vec::new(); // ponytail: per-frame allocation, pool buffers if it shows in profiles
-        let format = r.read_frame(index as usize, &mut data)?;
-        if !ctx.send(Msg::Frame(Frame { index, pts: index as f64 * frame_dur, data: FrameData::Bc { format, data } })) {
+        let Some(data) = out.frame(r, index, ctx)? else { break };
+        if !ctx.send(Msg::Frame(Frame { index, pts: index as f64 * frame_dur, data })) {
             break;
         }
         sent.push_back(index);

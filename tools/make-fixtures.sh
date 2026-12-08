@@ -36,3 +36,5 @@ ffmpeg -y -v error -f lavfi -i "testsrc2=size=64x48:rate=30,format=yuva444p10le,
 ffmpeg -y -v error -f lavfi -i "sine=frequency=330:sample_rate=22050:duration=1" -ac 1 -c:a aac -b:a 32k "$out/tone_22k_mono.m4a"
 ffmpeg -y -v error $(for f in 220 330 440 60 550 660; do printf -- '-f lavfi -i sine=frequency=%s:sample_rate=48000:duration=1 ' $f; done) \
   -filter_complex "[0][1][2][3][4][5]join=inputs=6:channel_layout=5.1[a]" -map "[a]" -c:a aac -b:a 96k "$out/tone_48k_51.m4a"
+# 30-frame HAP for the staging path (64 px wide: 128-byte block rows, re-pitched to 256 in the slots).
+ffmpeg -y -v error -f lavfi -i testsrc2=size=64x48:rate=30 -frames:v 30 -c:v hap -format hap -chunks 1 -compressor snappy "$out/hap1_64x48_30f.mov"

@@ -60,7 +60,9 @@ fn a_full_frame_after_device_loss_does_not_panic() {
     let src = Texture::new_rgba(&g, 4, 4).unwrap();
     let mut comp = Compositor::new(&g, 4, 4).unwrap();
     let mut ring = StagingRing::new(&g, 64, 2);
+    let (mut producer, _consumer) = StagingRing::new(&g, 64, 2).split();
     destroy_and_wait(&g);
+    assert!(producer.slot().is_none(), "a decoder gets no slot of a lost device");
     // New resources: errors, not panics.
     assert!(Texture::new_rgba(&g, 4, 4).is_err());
     assert!(RenderTarget::new(&g, 4, 4).is_err());
