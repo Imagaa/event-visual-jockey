@@ -38,3 +38,5 @@ ffmpeg -y -v error $(for f in 220 330 440 60 550 660; do printf -- '-f lavfi -i 
   -filter_complex "[0][1][2][3][4][5]join=inputs=6:channel_layout=5.1[a]" -map "[a]" -c:a aac -b:a 96k "$out/tone_48k_51.m4a"
 # 30-frame HAP for the staging path (64 px wide: 128-byte block rows, re-pitched to 256 in the slots).
 ffmpeg -y -v error -f lavfi -i testsrc2=size=64x48:rate=30 -frames:v 30 -c:v hap -format hap -chunks 1 -compressor snappy "$out/hap1_64x48_30f.mov"
+# DNxHR LB (smallest DNxHR size is 256x120): AVFoundation cannot decode it, FFmpeg can.
+ffmpeg -y -v error -f lavfi -i "color=gray:s=256x128:rate=30" -frames:v 2 -c:v dnxhd -profile:v dnxhr_lb -pix_fmt yuv422p "$out/dnxhr_256x128.mov"

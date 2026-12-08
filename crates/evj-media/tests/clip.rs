@@ -307,3 +307,13 @@ fn anim_package_with_video_plays_on_mac() {
     assert!(colours(&during) > 8 && colours(&during) > colours(&before), "video not composited: {} colours before, {} during", colours(&before), colours(&during));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(all(target_os = "macos", feature = "ffmpeg"))]
+#[test]
+fn dnxhd_falls_back_to_ffmpeg_on_mac() {
+    // DNxHR: AVFoundation (without Apple's Pro Video Formats) cannot decode it; FFmpeg does.
+    let p = open_clip(&fixture("dnxhr_256x128.mov"), device(), true).unwrap();
+    assert_eq!(p.info.kind, DecoderKind::Ffmpeg);
+    assert_eq!((p.info.width, p.info.height), (256, 128));
+    assert!(matches!(next_frame(&p).data, FrameData::Bgra { ref data } if data.len() == 256 * 128 * 4));
+}
