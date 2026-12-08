@@ -10,6 +10,7 @@ description = "M0 spike: EVJ on wgpu/Metal (HAP BC textures, VideoToolbox zero-c
 
 [dependencies]
 anyhow = "1"
+libc = "0.2"
 snap = "1.1"
 pollster = "0.4"
 # Metal only (plus WGSL): keeps the 2-core Mac build short.

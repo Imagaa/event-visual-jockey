@@ -34,6 +34,7 @@ pub struct VtFrame {
 // SAFETY: CoreVideo buffers / Metal textures may be retained and released from any thread; the
 // frame is only read (by the GPU) after it is handed over.
 unsafe impl Send for VtFrame {}
+unsafe impl Sync for VtFrame {}
 
 pub struct VtReader {
     pub width: u32,

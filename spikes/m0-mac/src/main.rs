@@ -1,7 +1,11 @@
 //! M0 spike: EVJ on wgpu/Metal. See README.md.
+mod app;
 mod blit;
 mod gpu;
 mod hap_tex;
+mod player;
+mod stats;
+mod upload;
 // EVJ's pure-Rust MOV / HAP readers, shared with the Windows build (`crate::mov` is what hap.rs imports).
 #[path = "../../../crates/evj-media/src/hap.rs"]
 mod hap;
@@ -29,8 +33,20 @@ fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("probe") => probe(),
-        _ => bail!("usage: evj-m0-mac probe"),
+        Some("play") => run_app(app::Options::parse(&args[1..])?).map(|_| ()),
+        _ => bail!("usage: evj-m0-mac probe | play <file>... [--outputs N] [--upload write|staging] [--log path]"),
     }
+}
+
+/// Runs the player until its control window is closed (or the bench time is up).
+fn run_app(opts: app::Options) -> Result<Option<String>> {
+    let event_loop = EventLoop::new()?;
+    let mut app = app::App::new(opts)?;
+    event_loop.run_app(&mut app)?;
+    if let Some(e) = app.error.take() {
+        return Err(e);
+    }
+    Ok(app.report.take())
 }
 
 /// Prints the adapter report, then opens a hidden window to list surface present modes and monitors.
