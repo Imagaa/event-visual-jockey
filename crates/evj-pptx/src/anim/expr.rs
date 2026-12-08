@@ -1,6 +1,9 @@
 //! PowerPoint animation value formulas ("1+#ppt_h/2", "#ppt_y+.1", "sin(6*pi*$)") — a small
 //! recursive-descent evaluator. Unknown names read as 0; errors give None.
 
+/// Longest formula evaluated (bytes); PowerPoint's own formulas are a few dozen characters.
+pub const MAX_FORMULA: usize = 1024;
+
 pub struct Vars {
     pub x: f64,
     pub y: f64,
@@ -78,14 +81,18 @@ impl P<'_> {
         }
         Some(a)
     }
+    /// Leading signs are counted in a loop (no recursion), so long sign chains are safe.
     fn unary(&mut self) -> Option<f64> {
-        if self.eat(b'-') {
-            return Some(-self.unary()?);
+        let mut negative = false;
+        loop {
+            if self.eat(b'-') {
+                negative = !negative;
+            } else if !self.eat(b'+') {
+                break;
+            }
         }
-        if self.eat(b'+') {
-            return self.unary();
-        }
-        self.atom()
+        let a = self.atom()?;
+        Some(if negative { -a } else { a })
     }
     fn atom(&mut self) -> Option<f64> {
         let c = self.peek()?;
@@ -174,6 +181,9 @@ impl P<'_> {
 }
 
 pub fn eval(s: &str, v: &Vars) -> Option<f64> {
+    if s.len() > MAX_FORMULA {
+        return None;
+    }
     let mut p = P { s: s.as_bytes(), i: 0, v, depth: 0 };
     let r = p.expr()?;
     p.ws();
@@ -206,5 +216,23 @@ mod tests {
             let _ = eval(s, &v());
         }
         assert_eq!(eval("1 2", &v()), None);
+    }
+
+    #[test]
+    fn long_sign_chains_do_not_overflow_the_stack() {
+        let minus = format!("{}1", "-".repeat(400_000));
+        let _ = eval(&minus, &v());
+        let mixed = format!("{}1", "+-".repeat(200_000));
+        let _ = eval(&mixed, &v());
+        // Short sign chains still work.
+        assert_eq!(eval("--1", &v()), Some(1.0));
+        assert_eq!(eval("-+-2", &v()), Some(2.0));
+        assert_eq!(eval("2^-1", &v()), Some(0.5));
+    }
+
+    #[test]
+    fn oversized_formulas_are_rejected() {
+        let long = format!("1{}", "+1".repeat(MAX_FORMULA));
+        assert_eq!(eval(&long, &v()), None);
     }
 }
