@@ -5,6 +5,7 @@
 //! of a [`UniformRing`]; call `begin_frame` / `begin` once per frame, after the previous frame's
 //! encoder was submitted.
 mod blit;
+mod compositor;
 mod gpu;
 mod pipeline;
 mod staging;
@@ -12,6 +13,7 @@ mod texture;
 mod uniforms;
 
 pub use blit::{Blitter, Shade};
+pub use compositor::{Compositor, fit_rect};
 pub use gpu::{Gpu, GpuOptions, display_adapters};
 pub use pipeline::FixedBlend;
 pub use staging::{DEFAULT_SLOTS, StagingRing};
