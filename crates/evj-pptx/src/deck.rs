@@ -41,6 +41,8 @@ pub struct Deck<'a> {
     pub table_styles: HashMap<String, N<'a>>,
     pub default_table_style: Option<String>,
     pub embedded_fonts: Vec<EmbeddedFont>,
+    /// Slides in the slide list whose XML could not be read (left out of `slides`).
+    pub unreadable: Vec<String>,
     rels_cache: std::cell::RefCell<HashMap<String, std::rc::Rc<Vec<Rel>>>>,
 }
 
@@ -59,6 +61,7 @@ impl<'a> Deck<'a> {
             table_styles: HashMap::new(),
             default_table_style: None,
             embedded_fonts: Vec::new(),
+            unreadable: Vec::new(),
             rels_cache: Default::default(),
         };
         if let Some(sz) = xml::child(pres, "sldSz") {
@@ -82,7 +85,11 @@ impl<'a> Deck<'a> {
         }
         let mut seen = std::collections::HashSet::new();
         for part in slide_parts {
-            if !seen.insert(part.to_ascii_lowercase()) || docs.root(&part).is_none() {
+            if !seen.insert(part.to_ascii_lowercase()) {
+                continue;
+            }
+            if docs.root(&part).is_none() {
+                deck.unreadable.push(part);
                 continue;
             }
             let rels = deck.rels(&part);

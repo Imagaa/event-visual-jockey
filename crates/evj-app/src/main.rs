@@ -650,7 +650,7 @@ impl App {
             }
             Menu::ImportPresentation => {
                 let (layer, col) = self.presentation_slot();
-                let filter = ("Presentations", "*.pptx;*.ppt;*.pptm;*.ppsx;*.pps;*.odp;*.pdf;deck.json");
+                let filter = ("Presentations", "*.pptx;*.ppt;*.pptm;*.ppsx;*.ppsm;*.potx;*.pps;*.odp;*.pdf;deck.json");
                 let ask = dialogs::Ask::Open { title: "Import presentations".into(), filters: dialogs::filters(&[filter]), multi: true };
                 self.ask(Pending::AddClips(layer, col), ask);
             }

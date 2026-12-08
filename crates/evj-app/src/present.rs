@@ -370,7 +370,19 @@ pub fn imported(st: &mut UiState, src: &Path, result: Result<PathBuf, String>) {
             }
             st.import_errors.remove(src);
             st.dirty |= n > 0;
-            st.status = format!("Imported \"{name}\" — ready in the grid");
+            let warnings = deck.parent().map(evj_core::slides::read_warnings).unwrap_or_default();
+            for w in &warnings {
+                evj_core::log::warn("import", &format!("{name}: {w}"));
+            }
+            st.status = match warnings.first() {
+                None => format!("Imported \"{name}\" — ready in the grid"),
+                Some(first) => format!("Imported \"{name}\" with {} warning(s) — {first} (hover the slot ⚠ for all)", warnings.len()),
+            };
+            if warnings.is_empty() {
+                st.import_warnings.remove(&deck);
+            } else {
+                st.import_warnings.insert(deck.clone(), warnings);
+            }
         }
         Err(e) => {
             st.status = format!("Import of {} failed: {e}", src.display());
@@ -567,7 +579,7 @@ impl Imports {
     pub fn start(&mut self, input: PathBuf, out: PathBuf, width: u32, height: u32, engine: PptxEngine) -> Result<(), String> {
         let kind = match input.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).as_deref() {
             Some("pdf") => "pdf",
-            Some("pptx" | "ppt" | "pptm" | "ppsx" | "pps" | "odp") => "pptx",
+            Some("pptx" | "ppt" | "pptm" | "ppsx" | "ppsm" | "potx" | "pps" | "odp") => "pptx",
             _ => return Err("only PowerPoint and PDF files can be imported".into()),
         };
         if self.list.iter().any(|j| j.input == input) {
@@ -725,6 +737,24 @@ mod tests {
         imported(&mut st, &bad, Err("boom".into()));
         assert_eq!(st.import_errors.get(&bad).map(String::as_str), Some("boom"));
         assert_eq!(st.project.decks[0].clip(1, 1).unwrap().path, bad, "the slot keeps the source for a retry");
+    }
+
+    #[test]
+    fn import_warnings_reach_the_operator() {
+        let dir = std::env::temp_dir().join(format!("evj-import-warn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let deck = dir.join("deck.json");
+        evj_core::slides::write_warnings(&dir, &["Slide 2: 1 chart(s) not shown".into()]).unwrap();
+        let mut st = UiState::new(evj_core::model::Project::new_default());
+        let src = PathBuf::from("C:/talks/Charts.pptx");
+        st.place(1, 0, std::slice::from_ref(&src));
+        imported(&mut st, &src, Ok(deck.clone()));
+        assert_eq!(st.import_warnings.get(&deck).map(Vec::len), Some(1));
+        assert!(st.status.contains("1 warning(s)") && st.status.contains("chart"), "{}", st.status);
+        evj_core::slides::write_warnings(&dir, &[]).unwrap();
+        imported(&mut st, &src, Ok(deck.clone()));
+        assert!(!st.import_warnings.contains_key(&deck), "a clean re-import clears the badge");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

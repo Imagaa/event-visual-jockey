@@ -107,7 +107,19 @@ pub fn import_pptx_with(pptx: &Path, out_dir: &Path, width: u32, height: u32, en
     match route {
         Route::Evj => via_evj(&pptx, out_dir, width, height),
         Route::LibreOffice => via_libreoffice(&pptx, out_dir, width, height),
-        Route::PowerPoint => via_powerpoint(&pptx, out_dir, width, height),
+        Route::PowerPoint => match via_powerpoint(&pptx, out_dir, width, height) {
+            Ok(d) => Ok(d),
+            // Licence dialog, broken Office, automation timeout: EVJ's engine still gets the show a deck.
+            Err(e) if evj_can_read(&pptx) => {
+                let deck = via_evj(&pptx, out_dir, width, height).with_context(|| format!("PowerPoint could not export it ({e:#}), and neither could EVJ's engine"))?;
+                let dir = std::path::absolute(out_dir)?;
+                let mut warnings = evj_core::slides::read_warnings(&dir);
+                warnings.insert(0, format!("PowerPoint could not export the presentation ({e:#}); EVJ's own engine was used instead"));
+                evj_core::slides::write_warnings(&dir, &warnings)?;
+                Ok(deck)
+            }
+            Err(e) => Err(e),
+        },
     }
 }
 

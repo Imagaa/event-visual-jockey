@@ -174,6 +174,8 @@ pub struct UiState {
     pub importing: std::collections::HashMap<PathBuf, (usize, usize, usize)>,
     /// Imports that failed (source file → error), shown on the slot.
     pub import_errors: std::collections::HashMap<PathBuf, String>,
+    /// Deck (`deck.json`) → what the importer could not do (`import-warnings.txt`).
+    pub import_warnings: std::collections::HashMap<PathBuf, Vec<String>>,
 }
 
 #[derive(Default)]
@@ -302,6 +304,7 @@ impl UiState {
             fx_rects: Vec::new(),
             importing: Default::default(),
             import_errors: Default::default(),
+            import_warnings: Default::default(),
         }
     }
 
@@ -1654,6 +1657,9 @@ fn slot(ui: &mut egui::Ui, st: &mut UiState, thumbs: &mut Thumbnailer, layer: us
         } else if evj_core::slides::is_presentation(&c.path) {
             painter.text(img.center(), egui::Align2::CENTER_CENTER, "Not imported", egui::FontId::proportional(12.0), Color32::from_gray(170));
         }
+        if st.import_warnings.contains_key(&c.path) {
+            painter.text(img.right_top() + vec2(-4.0, 3.0), egui::Align2::RIGHT_TOP, "⚠", egui::FontId::proportional(14.0), Color32::from_rgb(255, 200, 60));
+        }
         if c.aired {
             painter.text(img.left_bottom() + vec2(4.0, -3.0), egui::Align2::LEFT_BOTTOM, "✔", egui::FontId::proportional(14.0), Color32::from_rgb(70, 200, 110));
         }
@@ -1727,6 +1733,8 @@ fn slot(ui: &mut egui::Ui, st: &mut UiState, thumbs: &mut Thumbnailer, layer: us
     }
     if let Some(e) = clip.as_ref().and_then(|c| st.import_errors.get(&c.path)) {
         resp.clone().on_hover_text(format!("Import failed: {e}"));
+    } else if let Some(w) = clip.as_ref().and_then(|c| st.import_warnings.get(&c.path)) {
+        resp.clone().on_hover_text(format!("Imported with warnings:\n• {}", w.join("\n• ")));
     } else if let Some(Thumb::Failed(e)) = clip.as_ref().and_then(|c| thumbs.cache.get(&c.path)) {
         resp.clone().on_hover_text(e.clone());
     }

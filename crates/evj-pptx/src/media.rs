@@ -39,9 +39,76 @@ pub struct BlipEffects {
     pub bilevel: Option<f32>,
 }
 
-#[derive(Default)]
+/// Decoded pictures, kept while they are likely to be drawn again (logos of masters and
+/// layouts, the same photo on several slides) within a memory budget: the least recently used
+/// are dropped first. Rasters far larger than the slide are reduced while decoding.
 pub struct Media {
-    cache: RefCell<HashMap<String, Option<Rc<SourceHolder>>>>,
+    cache: RefCell<Lru<Option<Rc<SourceHolder>>>>,
+    /// Longest raster side kept (0 = full size).
+    max_side: u32,
+}
+
+impl Default for Media {
+    fn default() -> Self {
+        Media::new(DEFAULT_BUDGET, 0)
+    }
+}
+
+/// Bytes of decoded pictures kept between slides.
+pub const DEFAULT_BUDGET: usize = 384 << 20;
+
+/// Size-bounded least-recently-used map (small: a linear scan per eviction is fine).
+pub struct Lru<V> {
+    map: HashMap<String, (V, usize, u64)>,
+    bytes: usize,
+    budget: usize,
+    clock: u64,
+}
+
+impl<V: Clone> Lru<V> {
+    pub fn new(budget: usize) -> Lru<V> {
+        Lru { map: HashMap::new(), bytes: 0, budget, clock: 0 }
+    }
+    pub fn get(&mut self, k: &str) -> Option<V> {
+        self.clock += 1;
+        let c = self.clock;
+        self.map.get_mut(k).map(|e| {
+            e.2 = c;
+            e.0.clone()
+        })
+    }
+    /// Inserts `v` costing `bytes`, then drops the least recently used others until within budget.
+    pub fn put(&mut self, k: &str, v: V, bytes: usize) {
+        self.clock += 1;
+        if let Some(old) = self.map.insert(k.to_string(), (v, bytes, self.clock)) {
+            self.bytes -= old.1;
+        }
+        self.bytes += bytes;
+        while self.bytes > self.budget && self.map.len() > 1 {
+            let Some(victim) = self.map.iter().filter(|(key, _)| key.as_str() != k).min_by_key(|(_, e)| e.2).map(|(key, _)| key.clone()) else { break };
+            if let Some(e) = self.map.remove(&victim) {
+                self.bytes -= e.1;
+            }
+        }
+    }
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+}
+
+/// Size after fitting the longest side into `max` (0 = no limit), keeping the aspect.
+pub fn fit_side(w: u32, h: u32, max: u32) -> (u32, u32) {
+    if max == 0 || w.max(h) <= max {
+        return (w, h);
+    }
+    let k = max as f64 / w.max(h) as f64;
+    (((w as f64 * k).round() as u32).max(1), ((h as f64 * k).round() as u32).max(1))
 }
 
 pub struct SourceHolder(pub Source);
@@ -69,7 +136,7 @@ fn sniff(b: &[u8]) -> &'static str {
     }
 }
 
-fn decode_raster(bytes: &[u8]) -> Option<image::RgbaImage> {
+fn decode_raster(bytes: &[u8], max_side: u32) -> Option<image::RgbaImage> {
     let fmt = match sniff(bytes) {
         "png" => image::ImageFormat::Png,
         "jpeg" => image::ImageFormat::Jpeg,
@@ -85,6 +152,8 @@ fn decode_raster(bytes: &[u8]) -> Option<image::RgbaImage> {
     limits.max_alloc = Some(MAX_ALLOC);
     r.limits(limits);
     let img = r.decode().ok()?;
+    let (w, h) = fit_side(img.width(), img.height(), max_side);
+    let img = if (w, h) == (img.width(), img.height()) { img } else { img.resize_exact(w, h, image::imageops::FilterType::Triangle) };
     Some(img.to_rgba8())
 }
 
@@ -97,20 +166,40 @@ pub fn svg_tree(bytes: &[u8]) -> Option<resvg::usvg::Tree> {
 }
 
 impl Media {
+    /// `budget`: bytes of decoded pictures kept; `max_side`: longest raster side (0 = full).
+    pub fn new(budget: usize, max_side: u32) -> Media {
+        Media { cache: RefCell::new(Lru::new(budget)), max_side }
+    }
+
+    /// For slides drawn at most `w`×`h`: pictures keep twice that (room for crops and zooms).
+    pub fn for_output(w: u32, h: u32) -> Media {
+        Media::new(DEFAULT_BUDGET, (w.max(h).saturating_mul(2)).max(2048))
+    }
+
     pub fn source(&self, pkg: &Package, part: &str) -> Option<Rc<SourceHolder>> {
-        if let Some(s) = self.cache.borrow().get(part) {
-            return s.clone();
+        if let Some(s) = self.cache.borrow_mut().get(part) {
+            return s;
         }
         let s = pkg.bytes(part).ok().and_then(|b| {
             let src = match sniff(&b) {
                 "svg" | "gz" => Source::Svg(Rc::new(svg_tree(&b)?)),
                 "emf" | "wmf" => Source::Meta(Rc::new(crate::metafile::Picture::parse(&b)?)),
-                _ => Source::Raster(Rc::new(decode_raster(&b)?)),
+                _ => Source::Raster(Rc::new(decode_raster(&b, self.max_side)?)),
             };
             Some(Rc::new(SourceHolder(src)))
         });
-        self.cache.borrow_mut().insert(part.to_string(), s.clone());
+        let bytes = match s.as_deref() {
+            Some(SourceHolder(Source::Raster(i))) => i.as_raw().len(),
+            Some(_) => 1 << 20, // vector pictures: small, flat estimate
+            None => 64,
+        };
+        self.cache.borrow_mut().put(part, s.clone(), bytes);
         s
+    }
+
+    /// Bytes of decoded pictures currently cached.
+    pub fn cached_bytes(&self) -> usize {
+        self.cache.borrow().bytes()
     }
 }
 
@@ -272,6 +361,40 @@ pub fn scale_of(t: Transform) -> (f64, f64) {
 
 #[cfg(test)]
 mod tests {
+    use super::{Lru, fit_side};
+
+    #[test]
+    fn lru_stays_within_budget_and_keeps_recent_entries() {
+        let mut c: Lru<u32> = Lru::new(100);
+        c.put("logo", 1, 10);
+        c.put("a", 2, 40);
+        assert_eq!(c.get("logo"), Some(1)); // the logo is used again
+        c.put("b", 3, 40);
+        c.put("c", 4, 40); // over budget: "a" is the least recently used
+        assert!(c.bytes() <= 100, "{}", c.bytes());
+        assert_eq!(c.get("a"), None);
+        assert_eq!(c.get("logo"), Some(1));
+        assert_eq!(c.get("c"), Some(4));
+        // One entry larger than the budget is still kept (it is being drawn).
+        c.put("huge", 5, 1000);
+        assert_eq!(c.get("huge"), Some(5));
+        assert_eq!(c.len(), 1);
+        // Replacing an entry does not leak its size.
+        let mut d: Lru<u32> = Lru::new(100);
+        d.put("x", 1, 30);
+        d.put("x", 2, 50);
+        assert_eq!(d.bytes(), 50);
+    }
+
+    #[test]
+    fn big_photos_are_reduced_to_the_needed_size() {
+        assert_eq!(fit_side(4000, 3000, 3840), (3840, 2880));
+        assert_eq!(fit_side(6000, 4000, 3840), (3840, 2560));
+        assert_eq!(fit_side(1000, 800, 3840), (1000, 800));
+        assert_eq!(fit_side(4000, 3000, 0), (4000, 3000), "0 = no limit");
+        assert_eq!(fit_side(100_000, 1, 2048), (2048, 1));
+    }
+
     use super::*;
 
     #[test]
@@ -285,8 +408,8 @@ mod tests {
 
     #[test]
     fn broken_images_decode_to_nothing() {
-        assert!(decode_raster(b"\x89PNG\r\n\x1a\nbroken").is_none());
-        assert!(decode_raster(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 0]).is_none());
+        assert!(decode_raster(b"\x89PNG\r\n\x1a\nbroken", 0).is_none());
+        assert!(decode_raster(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 0], 0).is_none());
         assert!(svg_tree(b"<svg").is_none());
     }
 

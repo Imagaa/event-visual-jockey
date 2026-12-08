@@ -8,7 +8,8 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 pub const FORMAT: u32 = 1;
-const MAX_LAYERS: usize = 512;
+/// Most layers a package may have (the player refuses more).
+pub const MAX_LAYERS: usize = 512;
 
 /// Numeric behaviours (formulas already evaluated for the layer's geometry).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

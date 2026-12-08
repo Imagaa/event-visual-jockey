@@ -54,10 +54,27 @@ fn interp(keys: &[(f64, f64)], p: f64) -> f64 {
 }
 
 /// State of one track at `t`; `anchor` in pixels, `size` = slide size in pixels.
+///
+/// Each kind of change (fade, opacity, position x / y, scale, wipe) comes from the latest
+/// behaviour that has started: a later entrance replaces an earlier, held exit, so objects can
+/// leave and come back. Behaviours starting at the same moment (one effect) combine.
 pub fn track_state(tr: &Track, t: f64, anchor: [f64; 4], size: (f64, f64)) -> LayerState {
     let mut st = LayerState { visible: tr.initially_visible, ..Default::default() };
     let (w, h) = size;
     let base = [(anchor[0] + anchor[2] / 2.0) / w, (anchor[1] + anchor[3] / 2.0) / h, anchor[2] / w, anchor[3] / h];
+    /// Start time of the behaviour that last set a value, and the value.
+    struct Slot<T> {
+        t0: f64,
+        v: T,
+    }
+    fn put<T>(slot: &mut Option<Slot<T>>, t0: f64, v: T, combine: impl FnOnce(T, T) -> T) {
+        *slot = Some(match slot.take() {
+            Some(old) if (old.t0 - t0).abs() < 1e-6 => Slot { t0, v: combine(old.v, v) },
+            Some(old) if old.t0 > t0 => old,
+            _ => Slot { t0, v },
+        });
+    }
+    let (mut fade, mut alpha, mut dx, mut dy, mut sx, mut sy, mut clip) = (None, None, None, None, None, None, None);
     for b in &tr.behaviors {
         match b {
             Beh::Set { at, visible } => {
@@ -67,34 +84,40 @@ pub fn track_state(tr: &Track, t: f64, anchor: [f64; 4], size: (f64, f64)) -> La
             }
             Beh::Fade { timing, entering } => {
                 if let Some(p) = timing.progress(t) {
-                    st.opacity *= if *entering { p as f32 } else { 1.0 - p as f32 };
+                    put(&mut fade, timing.t0, if *entering { p as f32 } else { 1.0 - p as f32 }, |a, b| a * b);
                 }
             }
             Beh::Wipe { timing, dir, entering } => {
                 if let Some(p) = timing.progress(t) {
-                    st.clip = Some((*dir, if *entering { p } else { 1.0 - p }));
+                    put(&mut clip, timing.t0, (*dir, if *entering { p } else { 1.0 - p }), |_, b| b);
                 }
             }
             Beh::Anim { timing, attr, keys } => {
                 if let Some(p) = timing.progress(t) {
                     let v = interp(keys, p);
                     match attr {
-                        Attr::X => st.dx += (v - base[0]) * w,
-                        Attr::Y => st.dy += (v - base[1]) * h,
-                        Attr::W => st.sx *= if base[2] > 1e-9 { v / base[2] } else { 1.0 },
-                        Attr::H => st.sy *= if base[3] > 1e-9 { v / base[3] } else { 1.0 },
-                        Attr::Opacity => st.opacity *= v.clamp(0.0, 1.0) as f32,
+                        Attr::X => put(&mut dx, timing.t0, (v - base[0]) * w, |a, b| a + b),
+                        Attr::Y => put(&mut dy, timing.t0, (v - base[1]) * h, |a, b| a + b),
+                        Attr::W => put(&mut sx, timing.t0, if base[2] > 1e-9 { v / base[2] } else { 1.0 }, |a, b| a * b),
+                        Attr::H => put(&mut sy, timing.t0, if base[3] > 1e-9 { v / base[3] } else { 1.0 }, |a, b| a * b),
+                        Attr::Opacity => put(&mut alpha, timing.t0, v.clamp(0.0, 1.0) as f32, |a, b| a * b),
                     }
                 }
             }
             Beh::Scale { timing, from, to } => {
                 if let Some(p) = timing.progress(t) {
-                    st.sx *= from.0 + (to.0 - from.0) * p;
-                    st.sy *= from.1 + (to.1 - from.1) * p;
+                    put(&mut sx, timing.t0, from.0 + (to.0 - from.0) * p, |a, b| a * b);
+                    put(&mut sy, timing.t0, from.1 + (to.1 - from.1) * p, |a, b| a * b);
                 }
             }
         }
     }
+    st.opacity = fade.map_or(1.0, |s| s.v) * alpha.map_or(1.0, |s| s.v);
+    st.dx = dx.map_or(0.0, |s| s.v);
+    st.dy = dy.map_or(0.0, |s| s.v);
+    st.sx = sx.map_or(1.0, |s| s.v);
+    st.sy = sy.map_or(1.0, |s| s.v);
+    st.clip = clip.map(|s| s.v);
     st
 }
 
@@ -244,6 +267,13 @@ impl Player {
             }
             if let (Some(v), Some(Some(frame))) = (&l.video, videos.get(i))
                 && t >= v.start && frame.width > 0 && frame.height > 0 && frame.bgra.len() >= (frame.width * frame.height * 4) as usize {
+                    let wiped = st.clip.is_some_and(|(_, f)| f < 1.0);
+                    if !scaled && !wiped {
+                        // The common case: one pass from the decoder's BGRA, no intermediate images.
+                        let [rx, ry, rw, rh] = v.rect;
+                        blit::video_bgra(out, frame.bgra, frame.width, frame.height, [rx + st.dx, ry + st.dy, rw, rh], st.opacity);
+                        continue;
+                    }
                     let buf = &mut self.video_buf[i];
                     if buf.as_ref().is_none_or(|b| b.width() != frame.width || b.height() != frame.height) {
                         *buf = Pixmap::new(frame.width, frame.height);
@@ -386,6 +416,51 @@ mod tests {
         assert!(!track_state(&tr, 3.5, [0.0; 4], (1.0, 1.0)).visible);
         let w = Track { initially_visible: false, behaviors: vec![Beh::Set { at: 0.0, visible: true }, Beh::Wipe { timing: timing(0.0, 1.0), dir: Dir::Up, entering: true }] };
         assert_eq!(track_state(&w, 0.25, [0.0; 4], (1.0, 1.0)).clip, Some((Dir::Up, 0.25)));
+    }
+
+    #[test]
+    fn an_object_that_leaves_can_come_back() {
+        // Fade out at 2–3 s, fade in again at 5–6 s (PowerPoint: exit, later entrance).
+        let tr = Track {
+            initially_visible: true,
+            behaviors: vec![
+                Beh::Fade { timing: timing(2.0, 1.0), entering: false },
+                Beh::Set { at: 2.999, visible: false },
+                Beh::Set { at: 5.0, visible: true },
+                Beh::Fade { timing: timing(5.0, 1.0), entering: true },
+            ],
+        };
+        let s = track_state(&tr, 4.0, [0.0; 4], (1.0, 1.0));
+        assert!(!s.visible || s.opacity == 0.0, "gone between the two");
+        let s = track_state(&tr, 5.5, [0.0; 4], (1.0, 1.0));
+        assert!(s.visible && (s.opacity - 0.5).abs() < 1e-6, "fading back in: {}", s.opacity);
+        let s = track_state(&tr, 7.0, [0.0; 4], (1.0, 1.0));
+        assert!(s.visible && s.opacity == 1.0, "back: {}", s.opacity);
+        // Fly out to the right, later fly in from the left: ends where it started.
+        let fly = Track {
+            initially_visible: true,
+            behaviors: vec![
+                Beh::Anim { timing: timing(1.0, 1.0), attr: Attr::X, keys: vec![(0.0, 0.5), (1.0, 1.5)] },
+                Beh::Set { at: 2.0, visible: false },
+                Beh::Set { at: 3.0, visible: true },
+                Beh::Anim { timing: timing(3.0, 1.0), attr: Attr::X, keys: vec![(0.0, -0.5), (1.0, 0.5)] },
+            ],
+        };
+        let anchor = [80.0, 40.0, 40.0, 20.0];
+        assert!((track_state(&fly, 3.5, anchor, (200.0, 100.0)).dx - (-0.5 * 200.0)).abs() < 1e-9);
+        assert_eq!(track_state(&fly, 9.0, anchor, (200.0, 100.0)).dx, 0.0);
+        // Effects starting together still combine (Zoom = scale + fade).
+        let zoom = Track {
+            initially_visible: false,
+            behaviors: vec![
+                Beh::Set { at: 0.0, visible: true },
+                Beh::Fade { timing: timing(0.0, 1.0), entering: true },
+                Beh::Anim { timing: timing(0.0, 1.0), attr: Attr::Opacity, keys: vec![(0.0, 1.0), (1.0, 1.0)] },
+                Beh::Scale { timing: timing(0.0, 1.0), from: (0.0, 0.0), to: (1.0, 1.0) },
+            ],
+        };
+        let s = track_state(&zoom, 0.5, anchor, (200.0, 100.0));
+        assert!((s.opacity - 0.5).abs() < 1e-6 && (s.sx - 0.5).abs() < 1e-9);
     }
 
     fn solid(w: u32, h: u32, c: sk::Color) -> Pixmap {

@@ -111,14 +111,16 @@ fn embedded_video_is_extracted_and_timed() {
 }
 
 #[test]
-fn hidden_slides_are_skipped_unless_asked_for() {
+fn hidden_slides_are_kept_like_the_powerpoint_importer_and_reported() {
     let out = out_dir("misc");
     let d = import(&fixture("misc.pptx"), &out, &opts(320, 180)).unwrap();
-    assert_eq!(d.slides.len(), 2);
+    assert_eq!(d.slides.len(), 3, "same slides as PowerPoint's export");
+    let w = evj_core::slides::read_warnings(&out);
+    assert!(w.iter().any(|w| w.contains("hidden")), "the operator learns which slides are hidden: {w:?}");
     let mut o = opts(320, 180);
-    o.include_hidden = true;
-    let out2 = out_dir("misc-hidden");
-    assert_eq!(import(&fixture("misc.pptx"), &out2, &o).unwrap().slides.len(), 3);
+    o.include_hidden = false;
+    let out2 = out_dir("misc-no-hidden");
+    assert_eq!(import(&fixture("misc.pptx"), &out2, &o).unwrap().slides.len(), 2);
 }
 
 #[test]

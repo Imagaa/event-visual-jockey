@@ -2,10 +2,11 @@
 //! into layers, every animated object (or text paragraph of a build) its own cropped sprite,
 //! behaviours evaluated to numbers for the sprite's geometry.
 use super::expr::{self, Vars};
-use super::package::{Beh, LayerSpec, Manifest, TransitionSpec, Track, VideoSpec};
+use super::package::{Beh, LayerSpec, MAX_LAYERS, Manifest, TransitionSpec, Track, VideoSpec};
 use super::timing::{Behavior, Class, Effect, Timeline, Value};
 use crate::render::{Ctx, Item, Opts};
 use crate::xml;
+use anyhow::{Result, bail};
 use resvg::tiny_skia::{self as sk, Pixmap, Transform};
 use std::collections::HashMap;
 
@@ -109,7 +110,8 @@ fn all_ids(n: crate::xml::N) -> Vec<u32> {
 }
 
 /// Builds the package contents. `from` = the previous slide's last frame (transition source).
-pub fn build(ctx: &Ctx, tl: &Timeline, videos: &[VideoItem], fps: f64, has_from: bool) -> Built {
+/// Fails (before drawing anything) when the slide would need more than [`MAX_LAYERS`] layers.
+pub fn build(ctx: &Ctx, tl: &Timeline, videos: &[VideoItem], fps: f64, has_from: bool) -> Result<Built> {
     let (w, h) = (ctx.width, ctx.height);
     let size = (w as f64, h as f64);
     let items: Vec<Item> = ctx.items();
@@ -134,6 +136,30 @@ pub fn build(ctx: &Ctx, tl: &Timeline, videos: &[VideoItem], fps: f64, has_from:
         }
     }
     let video_of: HashMap<usize, &VideoItem> = videos.iter().filter_map(|v| owner.get(&v.spid).map(|i| (*i, v))).collect();
+    // Upper bound of the layers below: one per animated object (plus one per animated
+    // paragraph group), one per run of static objects before it, and the trailing run.
+    let mut planned = 0usize;
+    let mut run = true; // the background starts the first static run
+    for i in 0..items.len() {
+        let animated = whole.contains_key(&i) || paras.contains_key(&i) || video_of.contains_key(&i);
+        if !animated {
+            run = true;
+            continue;
+        }
+        planned += usize::from(run) + 1;
+        run = false;
+        if let Some(list) = paras.get(&i) {
+            let mut ranges: Vec<(u32, u32)> = list.iter().map(|(r, _)| *r).collect();
+            ranges.sort_unstable();
+            ranges.dedup();
+            planned += ranges.len();
+        }
+    }
+    planned += usize::from(run);
+    if planned > MAX_LAYERS {
+        let objects = items.iter().enumerate().filter(|(i, _)| whole.contains_key(i) || paras.contains_key(i) || video_of.contains_key(i)).count();
+        bail!("{objects} animated objects need {planned} layers, more than EVJ can animate ({MAX_LAYERS})");
+    }
     let starts: HashMap<u32, f64> = tl.media.iter().map(|m| (m.spid, m.start)).collect();
     let dev = ctx.device();
     let mut layers: Vec<LayerSpec> = Vec::new();
@@ -213,5 +239,6 @@ pub fn build(ctx: &Ctx, tl: &Timeline, videos: &[VideoItem], fps: f64, has_from:
     let video_end = layers.iter().filter_map(|l| l.video.as_ref()).map(|v| v.start + v.duration).fold(0.0, f64::max);
     let duration = tl.last.max(video_end) + 0.3;
     let transition = tl.transition.as_ref().filter(|t| t.dur > 0.0).map(|t| TransitionSpec { kind: t.kind, dir: t.dir, dur: t.dur, from: has_from.then(|| "from.png".to_string()) });
-    Built { manifest: Manifest { format: super::package::FORMAT, width: w, height: h, fps, duration, steps: tl.steps.clone(), transition, layers }, sprites }
+    debug_assert!(layers.len() <= planned, "layer plan {planned} < {}", layers.len());
+    Ok(Built { manifest: Manifest { format: super::package::FORMAT, width: w, height: h, fps, duration, steps: tl.steps.clone(), transition, layers }, sprites })
 }

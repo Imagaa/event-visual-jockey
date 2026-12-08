@@ -185,3 +185,70 @@ fn time_limit_stops_long_imports() {
     let (r, _) = run(&std::fs::read(fixture("text.pptx")).unwrap(), "time", &o);
     assert!(format!("{:#}", r.unwrap_err()).contains("took too long"));
 }
+
+const NS: &str = r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
+
+/// A slide with `n` small shapes; every other one appears on its own click.
+fn many_animated_objects(n: u32) -> Vec<u8> {
+    let mut tree = String::new();
+    let mut clicks = String::new();
+    let mut id = 100;
+    for i in 0..n {
+        let spid = i + 2;
+        let (x, y) = ((i % 40) as i64 * 300_000, (i / 40) as i64 * 300_000);
+        tree.push_str(&format!(r#"<p:sp><p:nvSpPr><p:cNvPr id="{spid}" name="s{spid}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="200000" cy="200000"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="3366CC"/></a:solidFill></p:spPr></p:sp>"#));
+        if i % 2 == 1 {
+            continue;
+        }
+        let (a, b, c, d) = (id, id + 1, id + 2, id + 3);
+        id += 4;
+        clicks.push_str(&format!(r#"<p:par><p:cTn id="{a}" fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="{b}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="{c}" presetID="1" presetClass="entr" presetSubtype="0" fill="hold" nodeType="clickEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{d}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>"#));
+    }
+    let timing = format!(r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>{clicks}</p:childTnLst></p:cTn></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>"#);
+    format!(r#"<?xml version="1.0"?><p:sld {NS}><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{tree}</p:spTree></p:cSld>{timing}</p:sld>"#).into_bytes()
+}
+
+#[test]
+fn every_written_animation_package_can_be_played() {
+    let o = opts(320, 180);
+    let huge = many_animated_objects(600);
+    let small = many_animated_objects(20);
+    let bytes = rezip(
+        "text.pptx",
+        &|n, d| {
+            Some(match n {
+                "ppt/slides/slide1.xml" => huge.clone(),
+                "ppt/slides/slide2.xml" => small.clone(),
+                _ => d,
+            })
+        },
+        &[],
+    );
+    let (r, _) = run(&bytes, "many-layers", &o);
+    let deck = r.unwrap();
+    for (k, s) in deck.slides.iter().enumerate() {
+        if let Some(v) = &s.video {
+            evj_pptx::anim::player::Player::open(v).unwrap_or_else(|e| panic!("slide {} package does not open: {e:#}", k + 1));
+        }
+    }
+    assert!(deck.slides[1].video.is_some(), "a modest slide keeps its animations");
+    assert!(deck.slides[1].steps.len() > 1);
+    let out = std::env::temp_dir().join(format!("evj-pptx-{}-many-layers", std::process::id())).join("out");
+    let warnings = evj_core::slides::read_warnings(&out);
+    assert!(warnings.iter().any(|w| w.contains("Slide 1")), "the operator is told about slide 1: {warnings:?}");
+}
+
+#[test]
+fn a_slide_that_cannot_be_drawn_is_reported() {
+    let o = opts(160, 90);
+    let bytes = rezip("text.pptx", &|n, d| Some(if n == "ppt/slides/slide2.xml" { b"<p:sld><unclosed".to_vec() } else { d }), &[]);
+    let (r, _) = run(&bytes, "warn-broken", &o);
+    r.unwrap();
+    let out = std::env::temp_dir().join(format!("evj-pptx-{}-warn-broken", std::process::id())).join("out");
+    let warnings = evj_core::slides::read_warnings(&out);
+    assert!(!warnings.is_empty(), "a dropped or blank slide is reported");
+    // A clean import leaves no stale warnings behind.
+    let (r, _) = run(&std::fs::read(fixture("text.pptx")).unwrap(), "warn-broken", &o);
+    r.unwrap();
+    assert!(evj_core::slides::read_warnings(&out).is_empty());
+}

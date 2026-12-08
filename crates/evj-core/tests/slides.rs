@@ -63,7 +63,7 @@ fn manifest_round_trip_with_relative_media() {
 #[test]
 fn presentation_files_are_recognised() {
     use evj_core::slides::is_presentation;
-    for f in ["a.pptx", "B.PDF", "c.ppt", "d.odp", "e.ppsx"] {
+    for f in ["a.pptx", "B.PDF", "c.ppt", "d.odp", "e.ppsx", "f.ppsm", "g.potx"] {
         assert!(is_presentation(std::path::Path::new(f)), "{f}");
     }
     assert!(!is_presentation(std::path::Path::new("deck.json")));
@@ -82,4 +82,17 @@ fn pptx_engine_choice_round_trips() {
     assert_eq!(PptxEngine::parse("EVJ"), Some(PptxEngine::Evj));
     assert_eq!(PptxEngine::parse("keynote"), None);
     assert_eq!(serde_json::to_string(&PptxEngine::Evj).unwrap(), "\"evj\"");
+}
+
+#[test]
+fn import_warnings_round_trip_and_clear() {
+    use evj_core::slides::{WARNINGS, read_warnings, write_warnings};
+    let dir = std::env::temp_dir().join(format!("evj-core-warnings-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(read_warnings(&dir).is_empty(), "no file = no warnings");
+    write_warnings(&dir, &["Slide 3: drawn blank".into(), "two\nlines".into()]).unwrap();
+    assert_eq!(read_warnings(&dir), vec!["Slide 3: drawn blank".to_string(), "two lines".to_string()]);
+    write_warnings(&dir, &[]).unwrap();
+    assert!(!dir.join(WARNINGS).exists(), "a clean import removes the old file");
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -5,6 +5,27 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub const MANIFEST: &str = "deck.json";
+/// Things the operator should know about an import (one per line, plain English), next to
+/// `deck.json`. Absent when there is nothing to report.
+pub const WARNINGS: &str = "import-warnings.txt";
+
+/// Writes `warnings` into the deck folder, or removes a stale file when there are none.
+pub fn write_warnings(dir: &Path, warnings: &[String]) -> Result<()> {
+    let p = dir.join(WARNINGS);
+    if warnings.is_empty() {
+        match std::fs::remove_file(&p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e).with_context(|| format!("remove {}", p.display())),
+            _ => return Ok(()),
+        }
+    }
+    let text: String = warnings.iter().map(|w| format!("{}\n", w.replace(['\r', '\n'], " "))).collect();
+    std::fs::write(&p, text).with_context(|| format!("write {}", p.display()))
+}
+
+/// The warnings of the deck in `dir` (empty when there are none).
+pub fn read_warnings(dir: &Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join(WARNINGS)).map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()).unwrap_or_default()
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Slide {
@@ -143,5 +164,5 @@ impl PptxEngine {
 /// PowerPoint / PDF files EVJ imports into a slide deck.
 pub fn is_presentation(path: &Path) -> bool {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
-    matches!(ext.as_deref(), Some("pptx" | "ppt" | "pptm" | "ppsx" | "pps" | "odp" | "pdf"))
+    matches!(ext.as_deref(), Some("pptx" | "ppt" | "pptm" | "ppsx" | "ppsm" | "potx" | "pps" | "odp" | "pdf"))
 }
