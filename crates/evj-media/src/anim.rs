@@ -11,6 +11,16 @@ pub fn is_anim(path: &Path) -> bool {
     evj_pptx::anim::package::is_package(path)
 }
 
+/// Length (s) of a package's built-in slide transition (0 when it has none).
+pub fn transition_secs(path: &Path) -> f64 {
+    evj_pptx::anim::package::read_manifest(path).ok().and_then(|m| m.transition).map_or(0.0, |t| t.dur.max(0.0))
+}
+
+/// Slide time (s) at which a package's sound (its first embedded video) starts; None = silent.
+pub fn sound_start(path: &Path) -> Option<f64> {
+    evj_pptx::anim::package::first_video(path).map(|(_, start)| start)
+}
+
 /// One embedded video of the slide.
 struct Embedded {
     file: PathBuf,
@@ -51,6 +61,14 @@ impl AnimSource {
             .map(|l| l.video.as_ref().map(|v| Embedded { file: dir.join(&v.file), start: v.start, video: None, failed: false, frame: None, pts: -1.0, seek_to: None }))
             .collect();
         Ok(AnimSource { player, canvas, fps, duration, width, height, index: 0, embedded, last: None })
+    }
+
+    /// The engine shows frame `index` now: skip the frames before it instead of drawing them
+    /// late (a slow frame — e.g. a large embedded video — must not slow the clock down).
+    pub fn catch_up(&mut self, index: u64) {
+        if index > self.index {
+            self.index = index;
+        }
     }
 
     /// Next frames start at `secs`.
@@ -130,9 +148,12 @@ impl AnimSource {
         }
         self.pull_videos(t);
         let frames: Vec<Option<AnimFrame>> = self.embedded.iter().map(|e| e.as_ref().and_then(|e| e.frame.as_ref()).map(|(d, w, h)| AnimFrame { width: *w, height: *h, bgra: d })).collect();
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(self.canvas.data().len());
         self.player.render_bgra(t, &mut self.canvas, &mut out, &frames);
-        self.last = Some((t, out.clone()));
+        // Keep a copy only once nothing moves any more (it is then reused for every frame).
+        if t >= settled && !self.video_playing(t) {
+            self.last = Some((t, out.clone()));
+        }
         Ok(Some((out, t)))
     }
 }

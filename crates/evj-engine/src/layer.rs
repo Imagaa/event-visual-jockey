@@ -138,7 +138,9 @@ impl Active {
     pub fn audible(&self) -> bool {
         // Replace: the attached audio takes the clip's own sound's place.
         let replaced = self.clip.attached.as_ref().is_some_and(|x| !x.mix && !x.path.as_os_str().is_empty());
-        !replaced && self.player.info.has_audio && self.clip.audio && (self.clip.speed - 1.0).abs() < 1e-6 && self.clip.bpm_beats.is_none() && self.clip.mode != PlayMode::PingPong
+        // A slide paused at a click before its end: the voice (which cannot pause) waits.
+        let no_pause_ahead = self.pause_at.is_none_or(|p| p >= self.player.info.duration - 0.05);
+        !replaced && no_pause_ahead && self.player.info.has_audio && self.clip.audio && (self.clip.speed - 1.0).abs() < 1e-6 && self.clip.bpm_beats.is_none() && self.clip.mode != PlayMode::PingPong
     }
 
     /// The whole file loops (not an in/out range), so the audio can loop with it.
@@ -308,6 +310,9 @@ impl Active {
                 }
             }
             let due = self.seq_time + 0.5 / info.fps;
+            // Tell the decoder where the clock is: sources that can jump (slide packages)
+            // skip frames they would only draw late. Others ignore it.
+            self.player.request((self.seq_time.max(0.0) * info.fps).floor() as u64, true);
             let mut newest = None;
             loop {
                 let f = match self.pending.take() {
@@ -431,7 +436,10 @@ fn spawn_open(device: &ID3D11Device, clip: &Clip, start: StartAt) -> std::io::Re
 }
 
 /// The clip that shows slide step `pos` of a deck: (clip, start, pause_at).
-fn slide_clip(deck: &SlideDeck, template: &Clip, pos: SlidePos, at_end: bool) -> (Clip, StartAt, Option<f64>) {
+/// `jumped`: arriving from anywhere but the slide before it (grid, back): the package's own
+/// transition (drawn from the previous slide in deck order) would show the wrong slide, so it
+/// is skipped.
+fn slide_clip(deck: &SlideDeck, template: &Clip, pos: SlidePos, at_end: bool, jumped: bool) -> (Clip, StartAt, Option<f64>) {
     let slide = &deck.slides[pos.slide];
     let (_, to) = deck.segment(pos);
     let mut clip = Clip { name: String::new(), transition: None, ..template.clone() };
@@ -439,9 +447,13 @@ fn slide_clip(deck: &SlideDeck, template: &Clip, pos: SlidePos, at_end: bool) ->
         Some(v) => {
             clip.path = v.clone();
             clip.mode = PlayMode::Once;
-            // Sound only for single-step slides (embedded videos); a paused click would cut it.
-            clip.audio = slide.steps.len() <= 1;
-            (if at_end { (to - 0.05).max(0.0) } else { 0.0 }, Some(to))
+            // Sound (the first embedded video's) only if no click pause can come after the
+            // video started: single-step slides, or a video that starts in the last step
+            // (PowerPoint's default "In Click Sequence"). `audible` waits for that last step.
+            let last_click = slide.steps.last().copied().unwrap_or(0.0);
+            clip.audio = slide.steps.len() <= 1 || evj_media::anim::sound_start(v).is_some_and(|s| s + 1e-3 >= last_click);
+            let from = if jumped && pos.step == 0 && evj_media::anim::is_anim(v) { evj_media::anim::transition_secs(v).min(to) } else { 0.0 };
+            (if at_end { (to - 0.05).max(0.0) } else { from }, Some(to))
         }
         None => {
             clip.path = slide.image.clone();
@@ -501,10 +513,12 @@ impl LayerRt {
     /// `at_end`: show the step already finished (going backwards).
     fn show_slide(&mut self, device: &ID3D11Device, pos: SlidePos, transition: Option<TransitionPreset>, at_end: bool) {
         let Some((deck, p, template)) = self.deck.as_mut() else { return };
+        // The package transition is right only when coming from the slide before (or opening slide 1).
+        let jumped = pos.slide != p.slide + 1 && !(pos.slide == 0 && p.slide == 0);
         *p = pos;
-        let (clip, start, pause) = slide_clip(deck, template, pos, at_end);
+        let (clip, start, pause) = slide_clip(deck, template, pos, at_end, jumped);
         // The slide after this one, opened now so the next click is instant.
-        let ahead = deck.next(SlidePos { slide: pos.slide, step: deck.slides[pos.slide].steps.len().max(1) - 1 }).map(|n| slide_clip(deck, template, n, false));
+        let ahead = deck.next(SlidePos { slide: pos.slide, step: deck.slides[pos.slide].steps.len().max(1) - 1 }).map(|n| slide_clip(deck, template, n, false, false));
         self.open(device, clip, transition, start, pause);
         self.preload = ahead.and_then(|(c, s, _)| spawn_open(device, &c, s).ok().map(|rx| (c.path, s, rx)));
     }

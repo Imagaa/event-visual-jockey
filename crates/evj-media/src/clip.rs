@@ -379,6 +379,8 @@ fn random_access_loop(r: &mut HapReader, info: &ClipInfo, ctx: &Ctx) -> Result<(
 trait Sequential {
     fn next(&mut self) -> Result<Option<(FrameData, f64)>>;
     fn rewind(&mut self) -> Result<()>;
+    /// The engine needs frame `index` now; sources that can jump for free skip ahead.
+    fn catch_up(&mut self, _index: u64) {}
 }
 
 impl Sequential for MfVideo {
@@ -404,6 +406,9 @@ impl Sequential for crate::anim::AnimSource {
         self.seek(0.0);
         Ok(())
     }
+    fn catch_up(&mut self, index: u64) {
+        crate::anim::AnimSource::catch_up(self, index);
+    }
 }
 
 #[cfg(feature = "ffmpeg")]
@@ -422,6 +427,10 @@ fn sequential_loop(s: &mut impl Sequential, info: &ClipInfo, ctx: &Ctx) -> Resul
     let frame_dur = 1.0 / info.fps;
     let (mut index, mut loop_offset, mut last_pts) = (0u64, 0.0, 0.0);
     while ctx.running() {
+        let want = ctx.request.index.load(Ordering::Relaxed);
+        if want != NO_REQUEST {
+            s.catch_up(want);
+        }
         match s.next()? {
             Some((data, pts)) => {
                 last_pts = pts;
