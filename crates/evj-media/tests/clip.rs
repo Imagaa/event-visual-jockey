@@ -313,3 +313,44 @@ fn dnxhd_falls_back_to_ffmpeg_on_mac() {
     assert_eq!((p.info.width, p.info.height), (256, 128));
     assert!(matches!(next_frame(&p).data, FrameData::Bgra { ref data } if data.len() == 256 * 128 * 4));
 }
+
+#[cfg(all(target_os = "macos", feature = "ffmpeg"))]
+#[test]
+fn a_video_with_sound_the_os_cannot_decode_still_shows_its_picture() {
+    // DNxHR + PCM: the sound must not make it an audio-only clip (blank layer).
+    let p = open_clip(&fixture("dnxhr_audio_256x128.mov"), device(), true).unwrap();
+    assert_eq!(p.info.kind, DecoderKind::Ffmpeg);
+    assert!(p.info.has_audio, "its sound still plays");
+    assert!(matches!(next_frame(&p).data, FrameData::Bgra { ref data } if data.len() == 256 * 128 * 4));
+}
+
+#[cfg(all(target_os = "macos", not(feature = "ffmpeg")))]
+#[test]
+fn a_video_with_sound_and_no_decoder_is_an_error_not_audio_only() {
+    let err = open_clip(&fixture("dnxhr_audio_256x128.mov"), device(), true).err().expect("no decoder for the picture");
+    assert!(format!("{err:#}").contains("video"), "{err:#}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn hap_keeps_playing_when_every_staging_slot_is_held() {
+    // The engine may keep several frames (cache, scrubbing): with all 5 slots held, later
+    // frames still arrive (as plain BC data) instead of the layer freezing.
+    let p = open_clip(&fixture("hap1_64x48_30f.mov"), device(), true).unwrap();
+    let mut held = Vec::new();
+    for i in 0..12u64 {
+        p.request(i, true);
+        let start = std::time::Instant::now();
+        let f = loop {
+            match p.frames.recv_timeout(std::time::Duration::from_secs(2)) {
+                Ok(Ok(Msg::Frame(f))) if f.index == i => break f,
+                Ok(Ok(_)) => {}
+                other => panic!("frame {i}: {:?} after {:?}", other.map(|_| ()), start.elapsed()),
+            }
+        };
+        held.push(f); // never dropped: its slot stays taken
+    }
+    let staged = held.iter().filter(|f| matches!(f.data, FrameData::Staged { .. })).count();
+    let plain = held.iter().filter(|f| matches!(f.data, FrameData::Bc { .. })).count();
+    assert!(staged <= evj_gpu::DEFAULT_SLOTS && plain >= 12 - evj_gpu::DEFAULT_SLOTS, "staged {staged}, plain {plain}");
+}

@@ -27,6 +27,9 @@ const MAX_IMAGE_SIDE: u32 = 4096;
 /// Frames decoded beyond the requested one (random access).
 const LOOK_AHEAD: u64 = 2;
 const NO_REQUEST: u64 = u64::MAX;
+/// How long a HAP decoder waits for a free staging slot before sending a plain frame.
+#[cfg(target_os = "macos")]
+const SLOT_WAIT: Duration = Duration::from_millis(25);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecoderKind {
@@ -217,21 +220,6 @@ fn open_source(path: &Path, device: Option<&DeviceHandle>) -> Result<(Source, Cl
         }
         Err(e) => e,
     };
-    if crate::audio::has_audio(path) {
-        let duration = crate::audio::AudioDecoder::open(path, 48_000).map_or(0.0, |d| d.duration);
-        let info = ClipInfo {
-            kind: DecoderKind::Audio,
-            width: 0,
-            height: 0,
-            fps: 30.0,
-            frame_count: None,
-            bt709: false,
-            duration,
-            random_access: false,
-            has_audio: true,
-        };
-        return Ok((Source::AudioOnly, info));
-    }
     #[cfg(feature = "ffmpeg")]
     if let Ok(v) = crate::ff::FfVideo::open(path) {
         let info = ClipInfo {
@@ -246,6 +234,26 @@ fn open_source(path: &Path, device: Option<&DeviceHandle>) -> Result<(Source, Cl
             has_audio: false,
         };
         return Ok((Source::Ff(v), info));
+    }
+    // A video track nobody here can decode: say so, rather than playing its sound on a blank
+    // layer as an audio-only clip.
+    if read_video_track(path).is_ok() {
+        bail!("no decoder for the video in {}: {native_err:#}", path.display());
+    }
+    if crate::audio::has_audio(path) {
+        let duration = crate::audio::AudioDecoder::open(path, 48_000).map_or(0.0, |d| d.duration);
+        let info = ClipInfo {
+            kind: DecoderKind::Audio,
+            width: 0,
+            height: 0,
+            fps: 30.0,
+            frame_count: None,
+            bt709: false,
+            duration,
+            random_access: false,
+            has_audio: true,
+        };
+        return Ok((Source::AudioOnly, info));
     }
     bail!("no decoder for {}: {native_err:#}", path.display())
 }
@@ -439,6 +447,9 @@ impl HapOut {
             }
             #[cfg(target_os = "macos")]
             HapOut::Staging { gpu, producer, scratch, row_bytes, pitch } => {
+                // Every slot can be held by the engine (frame cache, scrubbing): wait about a
+                // frame for one, then hand this frame over as plain BC data instead of freezing.
+                let deadline = std::time::Instant::now() + SLOT_WAIT;
                 let slot = loop {
                     if gpu.lost() {
                         break None;
@@ -446,9 +457,13 @@ impl HapOut {
                     if let Some(s) = producer.slot() {
                         break Some(s);
                     }
-                    // Every slot is with the render thread or the GPU.
                     if !ctx.running() {
                         return Ok(None);
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        let mut data = Vec::new();
+                        let format = r.read_frame(index as usize, &mut data)?;
+                        return Ok(Some(FrameData::Bc { format, data }));
                     }
                     ctx.idle();
                 };

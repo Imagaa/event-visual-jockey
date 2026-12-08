@@ -2,7 +2,7 @@
 //! the same code on Windows and macOS.
 use anyhow::{Context, Result, ensure};
 use image::metadata::Orientation;
-use image::{DynamicImage, ImageDecoder, ImageReader, imageops::FilterType};
+use image::{DynamicImage, ImageDecoder, ImageReader};
 use std::path::Path;
 
 pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "webp", "jfif"];
@@ -24,13 +24,16 @@ pub fn load_image(path: &Path, max_side: u32) -> Result<(u32, u32, Vec<u8>)> {
     let img = DynamicImage::from_decoder(decoder).with_context(cannot)?;
     let (w, h) = (img.width(), img.height());
     ensure!(w > 0 && h > 0, "empty image");
-    let mut rgba = img.into_rgba8();
-    // Scale before turning: less to turn, and the long side is the same either way.
-    if w.max(h) > max_side {
+    // Scale before converting and turning: a 50 MP photo shrinks in its own pixel format with
+    // integer area averaging (no full-size RGBA copy, no float buffer), then is converted.
+    let img = if w.max(h) > max_side {
         let k = max_side as f64 / w.max(h) as f64;
         let (sw, sh) = (((w as f64 * k).round() as u32).max(1), ((h as f64 * k).round() as u32).max(1));
-        rgba = image::imageops::resize(&rgba, sw, sh, FilterType::CatmullRom);
-    }
+        img.thumbnail_exact(sw, sh)
+    } else {
+        img
+    };
+    let rgba = img.into_rgba8();
     let rgba = if orientation == Orientation::NoTransforms {
         rgba
     } else {
