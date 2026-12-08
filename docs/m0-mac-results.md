@@ -152,6 +152,46 @@ Raw reports: `~/.cache/evj-m0-bench` (set A) and `~/.cache/evj-m0-bench2` (set B
 - Long soak, device loss, audio.
 - Visual checks below (smoothness by eye, Retina not cropped, the window close button).
 
+## Re-bench after the review (8 Dec 2026, 15:28–15:37)
+
+The final review (`.superpowers/serah-terima/LAPORAN-m0-mac-penilaian.md`, not in git) found that the
+output column excluded the wrong interval around each GPU-sampling stall (fixed in `4e8d2ce`) and that
+several conclusions rested on noisy set-A runs. Re-run with the fixed binary, screen on, no other
+build running (load 2–8), 15 s × 2 rounds per upload mode. `gs0` = GPU sampling off
+(`EVJ_M0_GPU_SAMPLE=0`, cleanest smoothness numbers), `gs30` = sampling every 30 frames.
+
+| Scenario | Upload | output fps | p99 ms | dropped / 15 s | late decoder frames |
+|---|---|---|---|---|---|
+| 4× HAP 1080p60, fullscreen, gs0 | write | 60.0 / 60.0 | 17.9 / 17.8 | 0 / 0 | 0 |
+| 4× HAP 1080p60, fullscreen, gs0 | staging | 60.0 / 60.0 | 19.1 / 18.0 | 1 / 0 | 0 |
+| 4× HAP, fullscreen, no control window, gs0 | write | 60.0 / 60.0 | 17.1 / 17.2 | 0 / 0 | 0 |
+| 4× HAP, fullscreen, no control window, gs0 | staging | 60.0 / 60.0 | 18.5 / 18.2 | 0 / 0 | 0 |
+| 4× HAP, fullscreen, gs30 | write | 60.9 / 60.9 | 18.3 / 18.9 | 0 / 1 | 0 |
+| 4× HAP, fullscreen, gs30 | staging | 60.8 / 60.9 | 18.6 / 18.3 | 0 / 0 | 0 |
+| 4× HAP, 2 windowed outputs, gs0 | write | 59.7 / 60.0 | 17.9 / 17.5 | 1 / 0 (both outputs) | 1 / 0 per layer |
+| 4× HAP, 2 windowed outputs, gs0 | staging | 59.7 / 59.2 | 19.0 / 18.1 | 1 / 3 (both outputs) | 1–2 / 4–10 per layer |
+| tiny HAP baseline, windowed, no control window, gs0 | write | 59.3 / 58.1 | 23.9 / 22.7 | 7 / 9 | 0–1 |
+| tiny HAP baseline, windowed, no control window, gs0 | staging | 59.7 / 59.7 | 19.9 / 22.0 | 2 / 9 | 0 |
+| tiny HAP baseline, windowed, no control window, gs30 | write | 60.5 / 60.3 | 18.6 / 18.0 | 0 / 1 | 0 |
+| tiny HAP baseline, windowed, no control window, gs30 | staging | 60.5 / 60.1 | 18.2 / 18.9 | 0 / 1 | 0 |
+
+(fps slightly above 60 with gs30 = the excluded stall intervals; the frame count is unaffected.)
+
+What changes in the verdicts:
+- **4× HAP 1080p60 fullscreen is clean:** 0–1 dropped per 15 s, p99 17–19 ms, with either upload
+  mode, with or without GPU sampling and with or without the control window — the same class as the
+  Windows M1 bench on Vega 8 (60.0 fps, p99 17.0 ms, 7 dropped / 20 s).
+- **Two outputs:** clean too (0–3 dropped) — but both were windows on the same built-in display;
+  outputs on **different displays** remain untested (M3).
+- **Staging vs Write:** equal smoothness at the output, but the 3-deep staging ring delivers late
+  decoder frames under two outputs (up to 10 per layer per 15 s, Write: 0–1). M1 makes the ring 5 deep
+  and measures it again; until then Staging is "promising", not proven.
+- **Windowed jitter** of a near-empty show still varies (2–9 dropped) between rounds: it is macOS
+  windowed presentation, not EVJ load; show outputs stay fullscreen.
+- Still open from the review: unexplained 70–100 ms hitches seen once each in earlier set B runs (not
+  reproduced here); odd-size padding tests cannot detect padding bleed; truncated-file / ProRes tests
+  accept either outcome; HEVC 10-bit untested; outputs on different displays untested.
+
 ## Perlu dicek pemilik di Mac
 
 > **Hasil cek pemilik (8 Des 2026):** langkah 1–6 sudah dicoba di MacBook Intel pemilik — tidak ada error; gerak mulus, gambar utuh di Retina, menutup output 2 tidak menghentikan output 1, menutup control menghentikan aplikasi.
