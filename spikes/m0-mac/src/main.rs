@@ -7,6 +7,8 @@ mod hap_tex;
 mod hap;
 #[path = "../../../crates/evj-media/src/mov.rs"]
 mod mov;
+#[cfg(target_os = "macos")]
+mod vt;
 
 use anyhow::{Result, bail};
 use gpu::Gpu;
