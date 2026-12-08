@@ -22,7 +22,10 @@ const COMP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub const WARMUP: f64 = 2.0;
 /// Without timestamp queries the GPU frame time is sampled every this many frames by waiting
 /// for the GPU to go idle, submitting, and timing until the work is done.
-const GPU_SAMPLE_EVERY: u64 = 30;
+/// `EVJ_M0_GPU_SAMPLE=<n>` overrides it (0 = never sample).
+fn gpu_sample_every() -> u64 {
+    std::env::var("EVJ_M0_GPU_SAMPLE").ok().and_then(|v| v.parse().ok()).unwrap_or(30)
+}
 
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -37,12 +40,16 @@ pub struct Options {
     /// Test hook: release the last output window at this playback time, exactly as if its
     /// close button had been clicked (for unattended runs over ssh).
     pub drop_output_at: Option<f64>,
+    /// Output 1 in macOS "simple" fullscreen (no Space animation), as a show output would be.
+    pub fullscreen: bool,
+    /// No control window (bench: isolates the cost of the egui window and its present).
+    pub no_ui: bool,
 }
 
 impl Options {
     /// `<file>... [--outputs N] [--upload write|staging] [--report path] [--log path]`
     pub fn parse(args: &[String]) -> Result<Options> {
-        let mut o = Options { files: Vec::new(), outputs: 1, upload: Upload::Write, bench: None, report: None, log: None, drop_output_at: None };
+        let mut o = Options { files: Vec::new(), outputs: 1, upload: Upload::Write, bench: None, report: None, log: None, drop_output_at: None, fullscreen: false, no_ui: false };
         let mut it = args.iter();
         while let Some(a) = it.next() {
             let mut val = || it.next().cloned().ok_or_else(|| anyhow::anyhow!("{a} needs a value"));
@@ -52,6 +59,8 @@ impl Options {
                 "--report" => o.report = Some(PathBuf::from(val()?)),
                 "--log" => o.log = Some(PathBuf::from(val()?)),
                 "--drop-output-at" => o.drop_output_at = Some(val()?.parse()?),
+                "--fullscreen" => o.fullscreen = true,
+                "--no-ui" => o.no_ui = true,
                 f if f.starts_with("--") => anyhow::bail!("unknown option {f}"),
                 f => o.files.push(PathBuf::from(f)),
             }
@@ -70,6 +79,7 @@ struct Output {
     last_present: Option<Instant>,
     refresh_ms: f64,
     lost: u64,
+    skip: bool,
 }
 
 struct Control {
@@ -85,7 +95,7 @@ pub struct App {
     opts: Options,
     gpu: Gpu,
     layers: Vec<Layer>,
-    comp: wgpu::Texture,
+    _comp: wgpu::Texture,
     comp_view: wgpu::TextureView,
     comp_blit: Blitter,
     out_blit: Option<(wgpu::TextureFormat, Blitter)>,
@@ -95,6 +105,9 @@ pub struct App {
     clock: Option<Instant>,
     last_frame: Option<Instant>,
     frame_no: u64,
+    /// The interval after a GPU-sampled frame includes our own stall: kept out of the stats.
+    skip_interval: bool,
+    pub excluded: u64,
     reset_done: bool,
     pub frames: FrameStats,
     upload: Mean,
@@ -124,7 +137,7 @@ impl App {
         });
         Ok(App {
             comp_view: comp.create_view(&Default::default()),
-            comp,
+            _comp: comp,
             comp_blit: Blitter::new(&gpu, COMP_FORMAT),
             out_blit: None,
             gpu,
@@ -136,6 +149,8 @@ impl App {
             clock: None,
             last_frame: None,
             frame_no: 0,
+            skip_interval: false,
+            excluded: 0,
             reset_done: false,
             frames: FrameStats::default(),
             upload: Mean::default(),
@@ -172,22 +187,30 @@ impl App {
             let window = Arc::new(el.create_window(
                 Window::default_attributes()
                     .with_title(format!("EVJ M0 output {}", i + 1))
-                    .with_inner_size(LogicalSize::new(640.0, 360.0))
-                    .with_position(LogicalPosition::new(40.0 + 660.0 * (i % 2) as f64, 60.0 + 400.0 * (i / 2) as f64)),
+                    // 960×540 pt = 1920×1080 px on a Retina panel: the composition 1:1, like a projector.
+                    .with_inner_size(LogicalSize::new(960.0, 540.0))
+                    .with_position(LogicalPosition::new(480.0 * i as f64, 25.0 + 320.0 * i as f64)),
             )?);
+            if i == 0 && self.opts.fullscreen {
+                use winit::platform::macos::WindowExtMacOS;
+                window.set_simple_fullscreen(true);
+            }
             let surface = self.gpu.instance.create_surface(window.clone())?;
             // Output 1 paces the show with vsync; others must never block it.
             let prefer: &[wgpu::PresentMode] = if i == 0 { &[wgpu::PresentMode::Fifo] } else { &[wgpu::PresentMode::Mailbox, wgpu::PresentMode::Fifo] };
             let config = self.surface_config(&surface, &window, prefer);
             surface.configure(&self.gpu.device, &config);
             let refresh_ms = window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map_or(1000.0 / 60.0, |mhz| 1_000_000.0 / mhz as f64);
-            self.outputs.push(Output { surface, config, window, stats: FrameStats::default(), last_present: None, refresh_ms, lost: 0 });
+            self.outputs.push(Output { surface, config, window, stats: FrameStats::default(), last_present: None, refresh_ms, lost: 0, skip: false });
+        }
+        if self.opts.no_ui {
+            return Ok(());
         }
         let window = Arc::new(el.create_window(
             Window::default_attributes()
                 .with_title("EVJ M0 control")
-                .with_inner_size(LogicalSize::new(560.0, 420.0))
-                .with_position(LogicalPosition::new(40.0, 900.0f64.min(60.0 + 400.0 * self.opts.outputs.div_ceil(2) as f64))),
+                .with_inner_size(LogicalSize::new(460.0, 300.0))
+                .with_position(LogicalPosition::new(975.0, 25.0)),
         )?);
         let surface = self.gpu.instance.create_surface(window.clone())?;
         // The UI must not add a second vsync wait to the show loop.
@@ -228,7 +251,11 @@ impl App {
         let t = self.clock.unwrap().elapsed().as_secs_f64();
         let now = Instant::now();
         if let Some(prev) = self.last_frame.replace(now) {
-            self.frames.record((now - prev).as_secs_f64() * 1000.0, self.refresh_ms());
+            if std::mem::take(&mut self.skip_interval) {
+                self.excluded += 1;
+            } else {
+                self.frames.record((now - prev).as_secs_f64() * 1000.0, self.refresh_ms());
+            }
         }
         self.frame_no += 1;
         let d = self.gpu.device.clone();
@@ -246,7 +273,8 @@ impl App {
 
         // Composition goes to the GPU on its own, so its cost can be timed apart from the
         // drawables (whose submit may wait on the display).
-        let sample_gpu = self.frame_no % GPU_SAMPLE_EVERY == 0;
+        let every = gpu_sample_every();
+        let sample_gpu = every > 0 && self.frame_no % every == 0;
         if sample_gpu {
             let _ = d.poll(wgpu::PollType::wait_indefinitely());
         }
@@ -312,14 +340,18 @@ impl App {
         if sample_gpu {
             let _ = d.poll(wgpu::PollType::wait_indefinitely());
             self.gpu_out.add(s1.elapsed().as_secs_f64() * 1000.0);
+            self.skip_interval = true;
         }
         for (i, tex, suboptimal) in presents {
             tex.present();
             let o = &mut self.outputs[i];
             let now = Instant::now();
-            if let Some(prev) = o.last_present.replace(now) {
+            if let Some(prev) = o.last_present.replace(now)
+                && !o.skip
+            {
                 o.stats.record((now - prev).as_secs_f64() * 1000.0, o.refresh_ms);
             }
+            o.skip = sample_gpu;
             if suboptimal {
                 reconfigure(&self.gpu, o);
             }
@@ -352,6 +384,7 @@ impl App {
             for l in &mut self.layers {
                 (l.late, l.shown) = (0, 0);
             }
+            self.excluded = 0;
             self.cpu0 = Some((process_cpu_time(), Instant::now()));
         }
         if self.last_log.elapsed().as_secs_f64() >= 1.0 {
@@ -397,59 +430,68 @@ impl App {
     }
 
     pub fn bench_report(&self) -> String {
-        let s = self.stats();
         let cpu = self.cpu0.map_or(0.0, |(c0, t0)| {
+            // CPU % of the whole machine (all cores), like EVJ / Activity Monitor ÷ cores.
             let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
             (process_cpu_time() - c0).as_secs_f64() / (t0.elapsed().as_secs_f64() * cores) * 100.0
         });
-        let gpu = match s.gpu_ms {
-            Some(g) => format!(
-                "{g:.2} ms composition + {:.2} ms outputs/UI (submit to idle, sampled every {GPU_SAMPLE_EVERY} frames; no timestamp queries)",
-                self.gpu_out.get()
-            ),
-            None => "n/a".into(),
-        };
-        let mut r = format!(
-            "EVJ M0 Mac bench\nadapter: {}\nfps: {:.1}\np99: {:.2} ms\ndropped: {}\noutputs: {}\ncpu: {cpu:.1} %\ngpu frame: {gpu}\nupload: {:.2} ms ({:?})\nui: {:.2} ms\n",
-            self.gpu.adapter.get_info().name,
-            s.fps,
-            s.p99_ms,
-            s.dropped,
-            self.outputs.len(),
-            s.upload_ms,
-            self.opts.upload,
-            s.ui_ms,
-        );
-        r += &format!("acquire wait: {:.2} ms\nframes: {}\n", self.acquire.get(), self.frames.total);
-        for (i, o) in self.outputs.iter().enumerate() {
-            r += &format!(
-                "output {}: {}x{} px, scale {}, {:?}, fps {:.1}, p99 {:.2} ms, dropped {}, surface lost {}\n",
-                i + 1,
-                o.config.width,
-                o.config.height,
-                o.window.scale_factor(),
-                o.config.present_mode,
-                o.stats.fps(),
-                o.stats.percentile(99.0),
-                o.stats.dropped,
-                o.lost
-            );
-        }
-        for (i, l) in self.layers.iter().enumerate() {
-            r += &format!(
-                "layer {}: {} {}x{} @ {:.2} fps, {}, shown {}, late {}{}\n",
-                i + 1,
-                l.name,
-                l.width,
-                l.height,
-                l.fps,
-                l.upload_mode().map_or("VideoToolbox NV12".to_string(), |u| format!("HAP {u:?}")),
-                l.shown,
-                l.late,
-                l.error.as_deref().map(|e| format!(", error: {e}")).unwrap_or_default()
-            );
-        }
-        r
+        let outputs = self
+            .outputs
+            .iter()
+            .map(|o| {
+                format!(
+                    "{}x{} px, scale {}, {:?}, fps {:.1}, p99 {:.2} ms, dropped {}, surface lost {}",
+                    o.config.width,
+                    o.config.height,
+                    o.window.scale_factor(),
+                    o.config.present_mode,
+                    o.stats.fps(),
+                    o.stats.percentile(99.0),
+                    o.stats.dropped,
+                    o.lost
+                )
+            })
+            .collect();
+        let layers = self
+            .layers
+            .iter()
+            .map(|l| {
+                format!(
+                    "{} {}x{} @ {:.2} fps, {}, shown {}, late {}{}",
+                    l.name,
+                    l.width,
+                    l.height,
+                    l.fps,
+                    l.upload_mode().map_or("VideoToolbox NV12".to_string(), |u| format!("HAP {u:?}")),
+                    l.shown,
+                    l.late,
+                    l.error.as_deref().map(|e| format!(", error: {e}")).unwrap_or_default()
+                )
+            })
+            .collect();
+        crate::bench::format(
+            &crate::bench::Report {
+                adapter: self.gpu.adapter.get_info().name,
+                secs: self.opts.bench.unwrap_or(0.0),
+                stats: self.stats(),
+                gpu_out_ms: self.gpu_out.get(),
+                cpu,
+                upload: self.opts.upload,
+                acquire_ms: self.acquire.get(),
+                frames: self.frames.total,
+                excluded: self.excluded,
+                outputs,
+                layers,
+                warnings: self
+                    .outputs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, o)| o.stats.total == 0)
+                    .map(|(i, _)| format!("output {} never presented (display asleep, screen locked or window hidden)", i + 1))
+                    .collect(),
+            },
+            gpu_sample_every(),
+        )
     }
 
     fn draw_control(&mut self, enc: &mut wgpu::CommandEncoder) -> Option<wgpu::SurfaceTexture> {
@@ -588,6 +630,9 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested | WindowEvent::Destroyed => {
                 self.close_output(i);
                 self.log_line(&format!("output {} closed by its window\n", i + 1));
+                if self.control.is_none() && self.outputs.is_empty() {
+                    el.exit();
+                }
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => reconfigure(&self.gpu, &mut self.outputs[i]),
             WindowEvent::Occluded(hidden) => self.log_line(&format!("output {} occluded: {hidden}\n", i + 1)),

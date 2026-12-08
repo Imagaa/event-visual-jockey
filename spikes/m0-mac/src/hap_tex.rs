@@ -200,6 +200,30 @@ pub mod tests {
         assert!(HapSource::open(&fixture("h264_320x240.mp4")).is_err());
     }
 
+    /// The same with a real file: a 62×46 HAP (64×48 blocks) made by make-media.sh.
+    #[test]
+    fn odd_size_hap_fixture_plays() {
+        let gpu = Gpu::new().unwrap();
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/hap1_62x46.mov");
+        let mut src = HapSource::open(&path).unwrap();
+        assert_eq!((src.width, src.height, src.format), (62, 46, HapFormat::Bc1));
+        assert_eq!(src.uv_scale(), [62.0 / 64.0, 46.0 / 48.0]);
+        let tex = hap_texture(&gpu, &src);
+        assert_eq!((tex.width(), tex.height()), (64, 48));
+        let mut data = Vec::new();
+        for i in 0..src.frames {
+            src.read(i, &mut data).unwrap();
+            upload_bc(&gpu, &tex, src.format, &data);
+        }
+        let view = tex.create_view(&Default::default());
+        let got = blit_to_rgba(&gpu, &[&view], BlitKind::Rgba, src.uv_scale(), 62, 46);
+        // Reference: the same blocks decoded on the CPU, visible 62×46 part (uv_scale maps each
+        // target pixel onto its texel centre, so this is 1:1).
+        let diff = mean_abs_diff(&got, &cpu_reference(src.format, &data, 62, 46));
+        eprintln!("hap1_62x46.mov: mean abs diff {diff:.3}");
+        assert!(diff <= 2.0, "mean abs diff {diff}");
+    }
+
     #[test]
     fn odd_size_hap_is_padded() {
         // Synthetic 62×46 BC1 frame: every block solid red (colour0 = colour1 = 0xF800, indices 0).

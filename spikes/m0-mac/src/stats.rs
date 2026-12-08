@@ -39,10 +39,6 @@ impl FrameStats {
         if sum <= 0.0 { 0.0 } else { 1000.0 * self.recent.len() as f64 / sum }
     }
 
-    pub fn mean(&self) -> f64 {
-        if self.recent.is_empty() { 0.0 } else { self.recent.iter().sum::<f64>() / self.recent.len() as f64 }
-    }
-
     pub fn reset(&mut self) {
         *self = FrameStats::default();
     }

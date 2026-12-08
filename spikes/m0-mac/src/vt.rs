@@ -40,6 +40,7 @@ pub struct VtReader {
     pub width: u32,
     pub height: u32,
     pub fps: f64,
+    #[allow(dead_code)] // planned interface; the player loops on pts
     pub duration: f64,
     pub bt709: bool,
     track: Retained<AVAssetTrack>,

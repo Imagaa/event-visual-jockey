@@ -179,7 +179,8 @@ impl Blitter {
     }
 }
 
-/// Reads an `Rgba8Unorm` (or `Bgra8Unorm`) texture back to tightly packed bytes (tests, probes).
+/// Reads an `Rgba8Unorm` (or `Bgra8Unorm`) texture back to tightly packed bytes (tests).
+#[cfg(test)]
 pub fn read_back(gpu: &Gpu, tex: &wgpu::Texture) -> Vec<u8> {
     let (w, h) = (tex.width(), tex.height());
     let row = (w * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);

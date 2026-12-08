@@ -20,10 +20,19 @@ export CARGO_TARGET_DIR=$HOME/.cache/evj-target-m0 MACOSX_DEPLOYMENT_TARGET=12.0
 cd spikes/m0-mac
 cargo test --release                       # unit tests (need a Metal GPU)
 cargo run --release -- probe               # adapter, BC / timestamp support, present modes, monitors
-cargo run --release -- play <file>... [--outputs N] [--upload write|staging]
-cargo run --release -- bench <secs> <file>... [--outputs N] [--upload write|staging] [--report path]
+cargo run --release -- play <file>... [--outputs N] [--upload write|staging] [--fullscreen] [--no-ui] [--log path]
+cargo run --release -- bench <secs> <file>... [same options] [--report path]
 cargo build --release --target aarch64-apple-darwin   # Apple Silicon build check (cannot run here)
 ```
 
+- `--log path`: one stats line per second (for runs nobody watches, e.g. over ssh);
+  `--drop-output-at <secs>` releases the last output as if its close button had been clicked.
+- `EVJ_M0_GPU_SAMPLE=<n>`: GPU time is sampled every n frames (default 30, 0 = off) because Intel Macs
+  have no timestamp queries.
+- Diagnostics: `hap-speed <file>` (HAP read + decompress rate), `vt-speed <file> [hold]` (VideoToolbox
+  decode rate), `gpu-cost <hap>... [--upload]` (composition GPU time without windows).
+
 Bench media: `FFMPEG=/path/to/ffmpeg ./make-media.sh` writes 1080p clips to `~/.cache/evj-m0-media`
-(outside the repo).
+(outside the repo, ~1.5 GB) and the 62×46 HAP fixture to `fixtures/`. The scenario matrix:
+`BIN=$CARGO_TARGET_DIR/release/evj-m0-mac ./run-bench.sh` (waits for other builds before each run).
+Results: `docs/m0-mac-results.md`.
