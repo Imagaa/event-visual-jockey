@@ -116,7 +116,9 @@ Klik nama layer untuk mengatur blend mode (10 mode), transisi default, dan efek 
      - **LibreOffice** (bila terpasang): slide statis lewat PDF.
      - File lama **.ppt / .odp** butuh PowerPoint atau LibreOffice; simpan ulang sebagai .pptx agar bisa dibaca mesin EVJ.
    - Font: mesin EVJ memakai font yang tertanam di PPTX, lalu font Windows, lalu font pengganti yang ikut terpasang bersama EVJ (Carlito untuk Calibri, Caladea untuk Cambria, Liberation untuk Arial / Times New Roman / Courier New — ukurannya sama sehingga baris teks pecah di tempat yang sama). Pilihan mesin berlaku untuk import berikutnya; deck yang sudah di-import tidak berubah.
-   - Slide tersembunyi (hidden) tidak ikut di-import oleh mesin EVJ.
+   - Slide tersembunyi (hidden) ikut di-import (sama seperti jalur PowerPoint) dan disebut di peringatan import; lewati dengan grid atau clicker bila tidak dipakai.
+   - **Peringatan import (⚠):** bila ada yang tidak bisa dibuat persis — chart yang tidak digambar, slide yang gagal digambar (diganti slide putih), video yang tidak bisa diambil, font tertanam yang diganti, slide dengan terlalu banyak objek beranimasi (tampil tanpa animasi), atau PowerPoint yang gagal sehingga mesin EVJ dipakai — slot di grid diberi tanda **⚠** kuning dan status bar menyebut peringatan pertama. Arahkan mouse ke slot untuk membaca semuanya. Periksa slide-slide itu sebelum acara.
+   - Jika PowerPoint terpasang tetapi gagal mengekspor (dialog lisensi, Office rusak), EVJ otomatis memakai mesinnya sendiri untuk file .pptx.
 2. Presentasi diperlakukan seperti clip lain: 1 klik = Preview (slide pertama), double-click / TAKE = tayang. Layer paling atas yang sedang menayangkan presentasi menerima clicker dan pointer.
 3. Kendali ada di panel **Timeline** saat slot presentasi dipilih dan tayang:
    - **Next ▶ / ◀ Prev**, atau clicker / keyboard: PageDown/PageUp (juga saat EVJ tidak aktif), serta panah/Space/Backspace saat jendela EVJ aktif.
