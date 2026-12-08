@@ -1,4 +1,4 @@
-use evj_core::effect::{EffectMeta, EffectRef, ParamValue, build_shader, parse_meta, resolve};
+use evj_core::effect::{EffectMeta, EffectRef, ParamValue, build_shader, build_wgsl, parse_meta, resolve, wgsl_prelude_lines};
 use evj_core::lfo::{Lfo, Wave};
 
 const SRC: &str = r#"/*@evj
@@ -69,4 +69,68 @@ fn transitions_mix_in_premultiplied_alpha() {
     assert!(hlsl.contains("r.rgb / r.a"), "output back to straight alpha");
     let fx = build_shader(&parse_meta(SRC).unwrap(), SRC, "t.hlsl");
     assert!(!fx.contains("r.rgb / r.a"), "effects stay straight");
+}
+
+const WGSL: &str = r#"/*@evj
+{ "name": "Six", "params": [
+    { "name": "amount", "min": 0, "max": 1, "default": 0.5 },
+    { "name": "b2", "min": 0, "max": 1, "default": 0 },
+    { "name": "c3", "min": 0, "max": 1, "default": 0 },
+    { "name": "d4", "min": 0, "max": 1, "default": 0 },
+    { "name": "e5", "min": 0, "max": 1, "default": 0 },
+    { "name": "sixth", "min": 0, "max": 1, "default": 0 }
+] }
+*/
+fn effect(uv: vec2f) -> vec4f { return SRC(uv) * amount * sixth; }
+"#;
+
+#[test]
+fn wgsl_declares_every_param_in_order() {
+    let m = parse_meta(WGSL).unwrap();
+    let w = build_wgsl(&m, WGSL);
+    assert!(w.contains("var<private> amount: f32;"), "{w}");
+    assert!(w.contains("amount = evj.p[0].x;"), "{w}");
+    assert!(w.contains("b2 = evj.p[0].y;") && w.contains("d4 = evj.p[0].w;"), "{w}");
+    assert!(w.contains("var<private> sixth: f32;") && w.contains("sixth = evj.p[1].y;"), "{w}");
+    assert!(w.contains("@fragment") && w.contains("fn evj_main("), "{w}");
+    assert!(w.contains("@group(0) @binding(0) var<uniform> evj: EvjFx;"), "{w}");
+    // Sampling that is safe in non-uniform control flow (no implicit derivatives).
+    assert!(w.contains("textureSampleLevel(evj_src, evj_samp, uv, 0.0)") && !w.contains("textureSample("), "{w}");
+    assert!(w.contains("fn PREV(") && !w.contains("fn DST("), "{w}");
+}
+
+#[test]
+fn wgsl_prelude_line_count_matches() {
+    for src in [WGSL, SRC] {
+        let m = parse_meta(src).unwrap();
+        let w = build_wgsl(&m, src);
+        let n = wgsl_prelude_lines(&m);
+        let lines: Vec<&str> = w.lines().collect();
+        assert_eq!(lines[n], src.lines().next().unwrap(), "line {} of the shader is line 1 of the file", n + 1);
+        let last = src.lines().count() - 1;
+        assert_eq!(lines[n + last], src.lines().last().unwrap());
+    }
+}
+
+#[test]
+fn transition_wgsl_uses_dst_and_premultiplies() {
+    let src = r#"/*@evj { "name": "X", "kind": "transition" } */ fn effect(uv: vec2f) -> vec4f { return mix(SRC(uv), DST(uv), PROGRESS); }"#;
+    let w = build_wgsl(&parse_meta(src).unwrap(), src);
+    assert!(w.contains("fn DST(") && !w.contains("fn PREV("), "{w}");
+    assert!(w.contains("c.rgb * c.a"), "inputs premultiplied: {w}");
+    assert!(w.contains("r.rgb / r.a"), "output back to straight alpha: {w}");
+    let fx = build_wgsl(&parse_meta(WGSL).unwrap(), WGSL);
+    assert!(!fx.contains("r.rgb / r.a"), "effects stay straight");
+}
+
+#[test]
+fn wgsl_reserved_param_names_are_refused() {
+    for bad in ["loop", "PROGRESS", "evj_x", "TIME", "PI", "SRC", "DST", "PREV", "effect", "struct", "f32", "vec4f", "_", "__x", "saturate"] {
+        let src = SRC.replace("\"angle\"", &format!("\"{bad}\""));
+        let err = parse_meta(&src).expect_err(bad).to_string();
+        assert!(err.contains(&format!("'{bad}'")), "{bad}: {err}");
+    }
+    for ok in ["offset_x", "loops", "time", "progress", "evjx", "source"] {
+        assert!(parse_meta(&SRC.replace("\"angle\"", &format!("\"{ok}\""))).is_ok(), "{ok}");
+    }
 }
