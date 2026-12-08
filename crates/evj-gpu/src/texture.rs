@@ -206,8 +206,18 @@ pub fn read_rgba(gpu: &Gpu, tex: &wgpu::Texture) -> Result<Vec<u8>> {
     buf.slice(..).map_async(wgpu::MapMode::Read, move |r| {
         let _ = tx.send(r);
     });
-    gpu.device.poll(wgpu::PollType::wait_indefinitely()).context("read back: waiting for the GPU")?;
-    rx.try_recv().context("read back: the buffer was not mapped")?.context("read back: map failed")?;
+    // Another thread polling the same device may run our callback after our poll returns:
+    // wait for the callback itself, polling again now and then.
+    let start = std::time::Instant::now();
+    let mapped = loop {
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).context("read back: waiting for the GPU")?;
+        match rx.recv_timeout(std::time::Duration::from_millis(20)) {
+            Ok(r) => break r,
+            Err(_) if start.elapsed() < std::time::Duration::from_secs(10) => continue,
+            Err(_) => bail!("read back: the buffer was not mapped within 10 s"),
+        }
+    };
+    mapped.context("read back: map failed")?;
     let data = buf.slice(..).get_mapped_range();
     let mut out = Vec::with_capacity(tight * h as usize);
     for y in 0..h as usize {

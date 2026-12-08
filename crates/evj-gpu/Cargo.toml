@@ -12,3 +12,6 @@ wgpu.workspace = true
 naga = { version = "29", features = ["wgsl-in"] }
 pollster = "0.4"
 bytemuck = "1"
+
+[dev-dependencies]
+png = "0.18"

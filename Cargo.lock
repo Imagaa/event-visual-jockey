@@ -866,6 +866,7 @@ dependencies = [
  "bytemuck",
  "evj-core",
  "naga",
+ "png",
  "pollster",
  "wgpu",
 ]
