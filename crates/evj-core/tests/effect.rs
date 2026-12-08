@@ -1,4 +1,4 @@
-use evj_core::effect::{EffectMeta, EffectRef, ParamValue, build_shader, build_wgsl, parse_meta, resolve, wgsl_prelude_lines};
+use evj_core::effect::{EffectMeta, EffectRef, ParamValue, build_shader, build_wgsl, check_wgsl_names, parse_meta, resolve, wgsl_prelude_lines};
 use evj_core::lfo::{Lfo, Wave};
 
 const SRC: &str = r#"/*@evj
@@ -125,12 +125,22 @@ fn transition_wgsl_uses_dst_and_premultiplies() {
 
 #[test]
 fn wgsl_reserved_param_names_are_refused() {
-    for bad in ["loop", "PROGRESS", "evj_x", "TIME", "PI", "SRC", "DST", "PREV", "effect", "struct", "f32", "vec4f", "_", "__x", "saturate"] {
+    for bad in ["loop", "PROGRESS", "evj_x", "TIME", "PI", "SRC", "DST", "PREV", "effect", "struct", "f32", "vec4f", "_", "__x", "saturate", "pos", "uv"] {
         let src = SRC.replace("\"angle\"", &format!("\"{bad}\""));
-        let err = parse_meta(&src).expect_err(bad).to_string();
+        let Ok(meta) = parse_meta(&src) else { continue }; // refused by the shared rules already
+        let err = check_wgsl_names(&meta).expect_err(bad).to_string();
         assert!(err.contains(&format!("'{bad}'")), "{bad}: {err}");
     }
     for ok in ["offset_x", "loops", "time", "progress", "evjx", "source"] {
-        assert!(parse_meta(&SRC.replace("\"angle\"", &format!("\"{ok}\""))).is_ok(), "{ok}");
+        let meta = parse_meta(&SRC.replace("\"angle\"", &format!("\"{ok}\""))).unwrap();
+        assert!(check_wgsl_names(&meta).is_ok(), "{ok}");
+    }
+}
+
+#[test]
+fn hlsl_effects_keep_their_parameter_names() {
+    // EVJ v0.2 (HLSL) loads these today: the WGSL-only rules must not refuse them there.
+    for name in ["filter", "target", "type", "smooth", "active", "mod", "layout", "loop"] {
+        assert!(parse_meta(&SRC.replace("\"angle\"", &format!("\"{name}\""))).is_ok(), "{name}");
     }
 }

@@ -46,6 +46,7 @@ pub struct Texture {
 
 /// Empty or larger than the device allows: an `Err` instead of a wgpu validation error.
 fn check_size(gpu: &Gpu, what: &str, w: u32, h: u32) -> Result<()> {
+    ensure!(!gpu.lost(), "{what}: the GPU device was lost");
     ensure!(w > 0 && h > 0, "{what}: size {w}×{h} is empty");
     let max = gpu.max_texture_size();
     ensure!(w <= max && h <= max, "{what}: size {w}×{h} is larger than this GPU allows ({max}×{max})");
@@ -185,6 +186,7 @@ impl RenderTarget {
 /// Reads a 4-byte-per-pixel texture back to tightly packed rows (GPU rows are 256-byte aligned).
 pub fn read_rgba(gpu: &Gpu, tex: &wgpu::Texture) -> Result<Vec<u8>> {
     use wgpu::TextureFormat as F;
+    ensure!(!gpu.lost(), "read back: the GPU device was lost");
     ensure!(matches!(tex.format(), F::Rgba8Unorm | F::Bgra8Unorm), "read back: {:?} is not an 8-bit RGBA format", tex.format());
     let (w, h) = (tex.width(), tex.height());
     let tight = w as usize * 4;

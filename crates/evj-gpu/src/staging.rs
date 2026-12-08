@@ -27,6 +27,7 @@ pub struct StagingRing {
     slot_size: u64,
     mapped_tx: Sender<usize>,
     mapped_rx: Receiver<usize>,
+    lost: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl StagingRing {
@@ -44,7 +45,7 @@ impl StagingRing {
             })
             .collect::<Vec<_>>();
         let (mapped_tx, mapped_rx) = channel();
-        StagingRing { state: vec![State::Free; bufs.len()], bufs, slot_size, mapped_tx, mapped_rx }
+        StagingRing { state: vec![State::Free; bufs.len()], bufs, slot_size, mapped_tx, mapped_rx, lost: gpu.lost_flag() }
     }
 
     pub fn slots(&self) -> usize {
@@ -63,6 +64,10 @@ impl StagingRing {
     /// Copies `data` into a free slot. None: every slot is still with the GPU (or being
     /// mapped again), or `data` is empty or larger than a slot.
     pub fn write(&mut self, data: &[u8]) -> Option<usize> {
+        // The buffers of a lost device are gone: writing into their mapping would panic in wgpu.
+        if self.lost.load(std::sync::atomic::Ordering::SeqCst) {
+            return None;
+        }
         self.collect();
         if data.is_empty() || data.len() as u64 > self.slot_size {
             return None;

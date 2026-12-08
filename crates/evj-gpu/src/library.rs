@@ -1,7 +1,7 @@
 //! Effect & transition library: built-ins compiled into the exe plus user folders (`*.wgsl`),
 //! hot-reloaded. The WGSL counterpart of `evj-engine/src/fx.rs`.
 use crate::{FxProgram, Gpu};
-use evj_core::effect::{EffectMeta, Kind, build_wgsl, parse_meta, wgsl_prelude_lines};
+use evj_core::effect::{EffectMeta, Kind, build_wgsl, check_wgsl_names, parse_meta, wgsl_prelude_lines};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -74,7 +74,7 @@ pub struct Library {
 }
 
 fn load(gpu: &Gpu, src: &str, file: &str, source: Source) -> Entry {
-    match parse_meta(src) {
+    match parse_meta(src).and_then(|m| check_wgsl_names(&m).map(|()| m)) {
         Ok(meta) => {
             let (program, error) = match FxProgram::compile(gpu, &build_wgsl(&meta, src), wgsl_prelude_lines(&meta), file) {
                 Ok(p) => (Some(p), None),

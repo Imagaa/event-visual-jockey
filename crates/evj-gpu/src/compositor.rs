@@ -80,6 +80,10 @@ impl Compositor {
     /// Blends a composition-sized layer image over the composition.
     pub fn blend(&mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, layer: &Texture, blend: u32, opacity: f32) {
         let next = 1 - self.cur;
+        // The layer is the target this blend writes (an earlier output): a hazard — skip it.
+        if layer.tex == self.rts[next].tex {
+            return;
+        }
         let params: [u32; 4] = [blend, opacity.to_bits(), 0, 0];
         let offset = self.ring.push(gpu, bytemuck::cast_slice(&params));
         let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {

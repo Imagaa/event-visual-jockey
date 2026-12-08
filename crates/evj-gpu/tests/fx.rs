@@ -217,3 +217,23 @@ fn implicit_derivative_sampling_in_a_branch_is_harmless() {
     assert_eq!(px[0], px[1]);
     assert_eq!(leaks.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn deeply_nested_files_are_refused_not_a_crash() {
+    let g = common::gpu();
+    let parens = format!(
+        "/*@evj {{ \"name\": \"Deep\", \"params\": [] }} */\nfn effect(uv: vec2f) -> vec4f {{\n  let x = {}1.0{};\n  return SRC(uv) * x;\n}}\n",
+        "(".repeat(5000),
+        ")".repeat(5000)
+    );
+    let err = program(&g, &parens).err().expect("refused").to_string();
+    assert!(err.contains("my.wgsl:3") && err.contains("nest"), "{err}");
+    let mut blocks = String::from("/*@evj { \"name\": \"Deep2\", \"params\": [] } */\nfn effect(uv: vec2f) -> vec4f {\n");
+    blocks += &"{".repeat(2000);
+    blocks += &"}".repeat(2000);
+    blocks += "\nreturn SRC(uv);\n}\n";
+    assert!(program(&g, &blocks).is_err());
+    // Ordinary nesting still compiles.
+    let ok = "/*@evj { \"name\": \"Ok\", \"params\": [] } */\nfn effect(uv: vec2f) -> vec4f { return SRC(uv) * ((((1.0)))); }\n";
+    assert!(program(&g, ok).is_ok());
+}

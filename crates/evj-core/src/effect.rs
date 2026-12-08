@@ -102,12 +102,20 @@ pub fn parse_meta(src: &str) -> Result<EffectMeta> {
         if is_swizzle(&p.name) {
             bail!("parameter name '{}' clashes with HLSL swizzles (.x/.rgba) — use e.g. '{}_pos'", p.name, p.name);
         }
-        if let Some(why) = wgsl_name_clash(&p.name) {
-            bail!("parameter name '{}' {why} — use e.g. '{}_amount'", p.name, p.name.trim_start_matches('_'));
-        }
         ensure!(p.min <= p.max, "parameter '{}': min > max", p.name);
     }
     Ok(meta)
+}
+
+/// WGSL-only rules for parameter names (keywords, built-ins, EVJ's own names): checked before a
+/// `.wgsl` effect is compiled. HLSL effects (EVJ v0.2) are not affected.
+pub fn check_wgsl_names(meta: &EffectMeta) -> Result<()> {
+    for p in &meta.params {
+        if let Some(why) = wgsl_name_clash(&p.name) {
+            bail!("parameter name '{}' {why} — use e.g. '{}_amount'", p.name, p.name.trim_start_matches('_'));
+        }
+    }
+    Ok(())
 }
 
 const PRELUDE: &str = r#"
@@ -185,7 +193,7 @@ const WGSL_RESERVED: &[&str] = &[
 ];
 
 /// Names EVJ's WGSL prelude defines.
-const EVJ_NAMES: &[&str] = &["TIME", "BEAT", "RESOLUTION", "PROGRESS", "PI", "SRC", "DST", "PREV", "effect", "EvjFx"];
+const EVJ_NAMES: &[&str] = &["TIME", "BEAT", "RESOLUTION", "PROGRESS", "PI", "SRC", "DST", "PREV", "effect", "EvjFx", "pos", "uv"];
 
 /// Why `name` cannot be a parameter in a WGSL effect, if it cannot.
 fn wgsl_name_clash(name: &str) -> Option<String> {

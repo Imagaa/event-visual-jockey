@@ -103,6 +103,13 @@ impl Blitter {
         load: wgpu::LoadOp<wgpu::Color>,
     ) {
         let t = target.texture();
+        // A pass cannot read the texture it draws into (wgpu validation error): skip the draw.
+        if src.tex == *t || src.uv.as_ref().is_some_and(|(uv, _)| uv == t) {
+            if let wgpu::LoadOp::Clear(c) = load {
+                pipeline::clear(enc, target, c);
+            }
+            return;
+        }
         let Some((vp, vcrop)) = pipeline::clip_viewport(viewport, crop, t.width() as f32, t.height() as f32) else {
             if let wgpu::LoadOp::Clear(c) = load {
                 pipeline::clear(enc, target, c);

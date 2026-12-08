@@ -17,6 +17,51 @@ const ENTRY_MARKER: &str = "// EVJ entry point (generated)";
 
 type Key = (wgpu::TextureFormat, Option<FixedBlend>);
 
+/// Deepest `(`/`[`/`{` nesting a shader may have; real effects stay far below.
+const MAX_NESTING: usize = 48;
+
+/// First line (1-based) where bracket nesting goes past `max`, and the depth reached there.
+fn too_deep(src: &str, max: usize) -> Option<(usize, usize)> {
+    let (mut depth, mut line) = (0usize, 1usize);
+    let mut chars = src.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\n' => line += 1,
+            // Comments may hold anything.
+            '/' if chars.peek() == Some(&'/') => {
+                for d in chars.by_ref() {
+                    if d == '\n' {
+                        line += 1;
+                        break;
+                    }
+                }
+            }
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut prev = ' ';
+                for d in chars.by_ref() {
+                    if d == '\n' {
+                        line += 1;
+                    }
+                    if prev == '*' && d == '/' {
+                        break;
+                    }
+                    prev = d;
+                }
+            }
+            '(' | '[' | '{' => {
+                depth += 1;
+                if depth > max {
+                    return Some((line, depth));
+                }
+            }
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    None
+}
+
 pub struct FxProgram {
     vs: wgpu::ShaderModule,
     fs: wgpu::ShaderModule,
@@ -85,6 +130,12 @@ impl FxProgram {
     /// Compiles a full effect source (`build_wgsl` output). `prelude_lines`:
     /// `wgsl_prelude_lines(meta)`, to report errors at the file's own line numbers.
     pub fn compile(gpu: &Gpu, wgsl: &str, prelude_lines: usize, file_name: &str) -> Result<FxProgram> {
+        // naga parses recursively: absurd nesting would overflow the stack and end the app
+        // (and the library loads at start-up). Refuse it before parsing.
+        if let Some((line, depth)) = too_deep(wgsl, MAX_NESTING) {
+            let user_line = line.saturating_sub(prelude_lines);
+            bail!("{file_name}:{user_line}: brackets nest {depth} levels deep (at most {MAX_NESTING})");
+        }
         if let Err((loc, msg)) = naga_check(wgsl) {
             let (at, generated) = place(wgsl, prelude_lines, file_name, loc);
             let hint = if generated { " — the file must define fn effect(uv: vec2f) -> vec4f" } else { "" };

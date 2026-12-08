@@ -65,6 +65,9 @@ impl Gpu {
         let flag = lost.clone();
         // Driver reset, external GPU unplugged, or `destroy()`: the engine rebuilds everything.
         device.set_device_lost_callback(move |_reason, _msg| flag.store(true, Ordering::SeqCst));
+        // wgpu's default for errors no error scope catches is a panic: during a show a stray
+        // validation error (or anything after a device loss) must be logged, not end the app.
+        device.on_uncaptured_error(Arc::new(|e: wgpu::Error| evj_core::log::error("gpu", &format!("{e}"))));
         Ok(Gpu { device, queue, adapter, instance, lost })
     }
 
@@ -77,6 +80,11 @@ impl Gpu {
     }
 
     /// True once the device is gone; every resource made from it must be made again.
+    /// The lost flag, for objects that outlive a borrow of the `Gpu` (staging rings).
+    pub(crate) fn lost_flag(&self) -> Arc<AtomicBool> {
+        self.lost.clone()
+    }
+
     pub fn lost(&self) -> bool {
         self.lost.load(Ordering::SeqCst)
     }
